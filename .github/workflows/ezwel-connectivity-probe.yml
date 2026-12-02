@@ -1,0 +1,81 @@
+name: Check Ezwel access from GitHub Actions
+
+on:
+  push:
+    branches:
+      - codex/ezwel-actions-probe-20261202
+
+permissions: {}
+
+jobs:
+  check:
+    name: Ezwel access
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 6
+    steps:
+      - name: Compare a public site and the Ezwel login and calendar
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import re
+          import shutil
+          import subprocess
+          import tempfile
+          from html import unescape
+          from pathlib import Path
+          from urllib.error import HTTPError, URLError
+          from urllib.request import urlopen
+
+          pages = {
+              "control": "https://www.iana.org/domains/reserved",
+              "login": "https://korailretail.ezwel.com/pc/mypage/auth/login/pc/product/main/welfare-mall",
+              "calendar": (
+                  "https://korailretail.ezwel.com/pc/lodgement/corporate-lodge/reservation/guest/1003"
+                  "?seasDivCd=1001&ldgPksnPlcyNo=1&ldgOrdAplNos=1&ldgClntRgmNo=2078&accmBrCd=11966"
+              ),
+          }
+
+          def summarize(html):
+              match = re.search(r"<title[^>]*>([^<]{0,160})</title>", html, re.I)
+              title = unescape(" ".join(match[1].split())) if match else ""
+              password = bool(re.search(r"""<input\b[^>]*\btype\s*=\s*["']password["']""", html, re.I))
+              calendar = bool(re.search(r"""<table\b[^>]*\bclass\s*=\s*["'][^"']*\btbl-calendar\b""", html, re.I))
+              return f"title={title!r} password_input={password} calendar_table={calendar}"
+
+          chrome = shutil.which("google-chrome") or shutil.which("chromium")
+          mac_chrome = Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+          if not chrome and mac_chrome.is_file():
+              chrome = str(mac_chrome)
+
+          for label, url in pages.items():
+              try:
+                  with urlopen(url, timeout=18) as response:
+                      html = response.read(1_000_000).decode("utf-8", errors="replace")
+                      print(f"HTTP {label}: {response.status} {summarize(html)}", flush=True)
+              except HTTPError as error:
+                  with error:
+                      html = error.read(1_000_000).decode("utf-8", errors="replace")
+                      print(f"HTTP {label}: {error.code} {summarize(html)}", flush=True)
+              except (URLError, TimeoutError) as error:
+                  print(f"HTTP {label}: {type(error).__name__}", flush=True)
+
+              if not chrome:
+                  print(f"Chrome {label}: browser unavailable", flush=True)
+                  continue
+
+              try:
+                  with tempfile.TemporaryDirectory(prefix="ezwel-chrome-") as profile:
+                      result = subprocess.run(
+                          [chrome, "--headless", "--no-sandbox", "--disable-dev-shm-usage",
+                           "--no-first-run", "--timeout=12000", "--virtual-time-budget=8000",
+                           f"--user-data-dir={profile}", "--dump-dom", url],
+                          capture_output=True, text=True, errors="replace", timeout=35,
+                      )
+                      print(f"Chrome {label}: exit={result.returncode} {summarize(result.stdout)}", flush=True)
+              except (OSError, subprocess.TimeoutExpired) as error:
+                  print(f"Chrome {label}: {type(error).__name__}", flush=True)
+          PY
