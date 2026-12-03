@@ -35,6 +35,8 @@ export function calendarView(menu, today, dates, notice) {
   const days = new Date(Date.UTC(year, number, 0)).getUTCDate();
   const slots = Math.ceil((firstWeekday + days) / 7) * 7;
   const registered = new Set(dates);
+  const holidayDays = [];
+  const watchedDays = [];
   const button = (text, action = "idle") => ({ text, callback_data: `cal:${menu.id}:${menu.month}:${action}` });
   const cells = Array.from({ length: slots }, (_, index) => {
     const day = index - firstWeekday + 1;
@@ -43,14 +45,17 @@ export function calendarView(menu, today, dates, notice) {
     if (date < today) return button("·");
     const weekday = index % 7;
     const holiday = weekday === 0 || weekday === 6 || koreanPublicHolidays.has(date);
-    return button(`${holiday ? "🔴" : ""}${day}${registered.has(date) ? "👁" : ""}`, day);
+    if (holiday) holidayDays.push(day);
+    if (registered.has(date)) watchedDays.push(holiday ? `🔴${day}` : String(day));
+    return button(String(day), day);
   });
   const navigation = menu.month > monthFor(today) ? [button("‹ 이전 달", "prev")] : [];
   navigation.push(button("다음 달 ›", "next"));
   const reply = [`${year}년 ${number}월 · 날짜 추가`,
-    notice ?? "여러 날짜는 차례로 선택 · 미오픈 날짜는 공개 후 조회",
-    "🔴 주말·공휴일  👁 내가 추가한 날짜"].join("\n");
-  return { reply, inlineKeyboard: [weekdays.map(day => button(day)), ...rowsOf(cells, 7),
+    notice ?? "여러 날짜는 차례로 선택 · 미오픈 날짜는 공개 후 조회"];
+  if (holidayDays.length) reply.push(`🔴 주말·공휴일 · ${holidayDays.join(", ")}`);
+  if (watchedDays.length) reply.push(`👁 내가 추가한 날짜 · ${watchedDays.join(", ")}`);
+  return { reply: reply.join("\n"), inlineKeyboard: [weekdays.map(day => button(day)), ...rowsOf(cells, 7),
     navigation, [button("완료", "done")]] };
 }
 
