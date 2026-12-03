@@ -1,3 +1,4 @@
+import { koreanPublicHolidays } from "./korean-holidays.mjs";
 import { dateWithWeekday, isoDay, weekdays } from "./settings.mjs";
 
 export function mainKeyboard(isOwner) {
@@ -40,7 +41,9 @@ export function calendarView(menu, today, dates, notice) {
     if (day < 1 || day > days) return button("·");
     const date = dateInMonth(menu.month, day);
     if (date < today) return button("·");
-    return button(`${day}${registered.has(date) ? "✓" : ""}`, day);
+    const cell = button(`${day}${registered.has(date) ? "✓" : ""}`, day);
+    if (koreanPublicHolidays.has(date)) cell.style = "danger";
+    return cell;
   });
   const navigation = menu.month > monthFor(today) ? [button("‹ 이전 달", "prev")] : [];
   navigation.push(button("다음 달 ›", "next"));

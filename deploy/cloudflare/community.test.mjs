@@ -89,10 +89,17 @@ test("new Telegram members see a Korean menu and can add dates by button", () =>
   const calendar = click("날짜 추가");
   assert.deepEqual(calendar.inlineKeyboard[0].map(item => item.text), Array.from("일월화수목금토"));
   assert.deepEqual(calendar.inlineKeyboard[1].map(item => item.text), ["·", "·", "·", "·", "3", "4", "5"]);
+  assert.equal(button(calendar, "25").style, "danger");
+  assert.equal(button(calendar, "26").style, undefined);
+  const christmas = press(button(calendar, "25"), calendar.menu);
+  assert.equal(button(christmas, "25✓").style, "danger");
   assert.equal(press(calendar.inlineKeyboard[1][2], calendar.menu), null);
   assert.equal(press(button(calendar, "7"), click("날짜 추가").menu), null);
   const january = press(button(calendar, "다음 달 ›"), calendar.menu);
   assert.match(january.reply, /2027년 1월/);
+  const february = press(button(january, "다음 달 ›"), january.menu);
+  assert.equal(button(february, "9").style, "danger");
+  assert.equal(button(february, "10").style, undefined);
   assert.equal(press(button(calendar, "7"), january.menu), null);
   const december = press(button(january, "‹ 이전 달"), january.menu);
   const added = press(button(december, "7"), december.menu);

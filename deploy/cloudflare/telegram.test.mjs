@@ -46,12 +46,12 @@ test("Telegram accepts only signed private commands and distinguishes the owner"
 
 test("calendar buttons edit the private calendar message and acknowledge every accepted tap", async (t) => {
   const { post } = fixture(t);
-  const calendar = [[{ text: "4✓", callback_data: "cal:abcdef012345:2026-12:4" }]];
+  const calendar = [[{ text: "25✓", style: "danger", callback_data: "cal:abcdef012345:2026-12:25" }]];
   const callback = { id: "button-tap", data: calendar[0][0].callback_data,
     from: { id: 200, is_bot: false }, message: { message_id: 50, date: 1, chat: { id: 200, type: "private" } } };
   const forward = t.mock.fn(async (command) => {
     assert.deepEqual(command, { updateId: 80, callbackData: callback.data, chatId: "200", isOwner: false });
-    return Response.json({ reply: "2026-12-04(금) 추가 완료", inlineKeyboard: calendar });
+    return Response.json({ reply: "2026-12-25(금) 추가 완료", inlineKeyboard: calendar });
   });
   const api = t.mock.method(globalThis, "fetch", async (url, request) => {
     assert.match(url, /\/answerCallbackQuery$/);
@@ -64,7 +64,7 @@ test("calendar buttons edit the private calendar message and acknowledge every a
   assert.equal(forward.mock.callCount(), 0);
   assert.deepEqual(await (await post({ update_id: 80, callback_query: callback }, forward)).json(), {
     method: "editMessageText", chat_id: "200", message_id: 50,
-    text: "2026-12-04(금) 추가 완료", reply_markup: { inline_keyboard: calendar },
+    text: "2026-12-25(금) 추가 완료", reply_markup: { inline_keyboard: calendar },
   });
   assert.deepEqual(await (await post({ update_id: 80, callback_query: callback },
     async () => Response.json({ reply: null }))).json(), {
