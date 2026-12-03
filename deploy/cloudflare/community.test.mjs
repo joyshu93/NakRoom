@@ -89,13 +89,13 @@ test("new Telegram members see a Korean menu and can add dates by button", () =>
   const calendar = click("날짜 추가");
   assert.deepEqual(calendar.inlineKeyboard[0].map(item => item.text), Array.from("일월화수목금토"));
   assert.deepEqual(calendar.inlineKeyboard[1].map(item => item.text), ["·", "·", "·", "·", "3", "4", "🔴5"]);
-  assert.match(calendar.reply, /🔴 주말·공휴일 +✓ 내가 추가한 날짜/);
+  assert.match(calendar.reply, /🔴 주말·공휴일 +👁 내가 추가한 날짜/);
   assert.ok(button(calendar, "🔴25"));
   assert.ok(button(calendar, "🔴6"));
   assert.ok(button(calendar, "24"));
   const christmas = press(button(calendar, "🔴25"), calendar.menu);
-  assert.equal(button(christmas, "🔴25✓").style, undefined);
-  assert.ok(button(click("날짜 추가"), "🔴25✓"));
+  assert.equal(button(christmas, "🔴25👁").style, undefined);
+  assert.ok(button(click("날짜 추가"), "🔴25👁"));
   assert.equal(press(calendar.inlineKeyboard[1][2], calendar.menu), null);
   assert.equal(press(button(calendar, "7"), click("날짜 추가").menu), null);
   const january = press(button(calendar, "다음 달 ›"), calendar.menu);
@@ -107,7 +107,7 @@ test("new Telegram members see a Korean menu and can add dates by button", () =>
   const december = press(button(january, "‹ 이전 달"), january.menu);
   const added = press(button(december, "7"), december.menu);
   assert.match(added.reply, /2026-12-07\(월\) 추가 완료/);
-  assert.ok(button(added, "7✓"));
+  assert.ok(button(added, "7👁"));
   const another = press(button(added, "🔴13"), added.menu);
   assert.match(another.reply, /2026-12-13\(일\) 추가 완료/);
   assert.equal(press(button(another, "완료"), another.menu).menu, null);

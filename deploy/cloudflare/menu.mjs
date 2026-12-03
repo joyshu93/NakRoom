@@ -43,13 +43,13 @@ export function calendarView(menu, today, dates, notice) {
     if (date < today) return button("·");
     const weekday = index % 7;
     const holiday = weekday === 0 || weekday === 6 || koreanPublicHolidays.has(date);
-    return button(`${holiday ? "🔴" : ""}${day}${registered.has(date) ? "✓" : ""}`, day);
+    return button(`${holiday ? "🔴" : ""}${day}${registered.has(date) ? "👁" : ""}`, day);
   });
   const navigation = menu.month > monthFor(today) ? [button("‹ 이전 달", "prev")] : [];
   navigation.push(button("다음 달 ›", "next"));
   const reply = [`${year}년 ${number}월 · 날짜 추가`,
     notice ?? "여러 날짜는 차례로 선택 · 미오픈 날짜는 공개 후 조회",
-    "🔴 주말·공휴일  ✓ 내가 추가한 날짜"].join("\n");
+    "🔴 주말·공휴일  👁 내가 추가한 날짜"].join("\n");
   return { reply, inlineKeyboard: [weekdays.map(day => button(day)), ...rowsOf(cells, 7),
     navigation, [button("완료", "done")]] };
 }
