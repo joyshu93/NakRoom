@@ -55,7 +55,7 @@ def target_dates(today):
     end = next_month(today)
     return [
         day for offset in range((end - today).days + 1)
-        if (day := today + timedelta(days=offset)).weekday() >= 4 or day == SPECIAL_DATE
+        if (day := today + timedelta(days=offset)).weekday() in (4, 5) or day == SPECIAL_DATE
     ]
 
 

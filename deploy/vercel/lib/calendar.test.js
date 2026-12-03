@@ -2,14 +2,17 @@ const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const { readMonth, watchDates } = require("./calendar");
 
-test("groups additional weekdays by calendar month and queues dates farther ahead", () => {
+test("watches Fridays and Saturdays by default and allows individually added Sundays", () => {
   const { today, months, additional, pendingDates } = watchDates(new Date("2026-12-03T01:00:00Z"), [
-    "2026-12-01", "2026-12-04", "2026-12-07", "2027-01-20", "2027-01-20", "2027-02-02", "2027-02-30",
+    "2026-12-01", "2026-12-04", "2026-12-06", "2026-12-07", "2027-01-20", "2027-01-20",
+    "2027-02-02", "2027-02-30",
   ]);
   assert.equal(today, "2026-12-03");
-  assert.ok(months.get("2026-12").includes("2026-12-04"));
+  const defaults = months.get("2026-12");
+  assert.deepEqual(defaults.slice(0, 3), ["2026-12-04", "2026-12-05", "2026-12-11"]);
+  assert.ok(defaults.includes("2026-12-31"));
   assert.deepEqual([...additional], [
-    ["2026-12", ["2026-12-07"]], ["2027-01", ["2027-01-20"]],
+    ["2026-12", ["2026-12-06", "2026-12-07"]], ["2027-01", ["2027-01-20"]],
   ]);
   assert.deepEqual(pendingDates, ["2027-02-02"]);
 });

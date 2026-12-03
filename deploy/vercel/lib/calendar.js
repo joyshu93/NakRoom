@@ -17,7 +17,7 @@ function watchDates(now = new Date(), extra = []) {
     const date = new Date(timestamp);
     const day = date.getUTCDay();
     const key = date.toISOString().slice(0, 10);
-    if (day === 0 || day >= 5 || key === "2026-12-31") {
+    if (day === 5 || day === 6 || key === "2026-12-31") {
       const monthKey = key.slice(0, 7);
       if (!months.has(monthKey)) months.set(monthKey, []);
       months.get(monthKey).push(key);

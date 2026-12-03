@@ -75,7 +75,7 @@ export function applyCommand(settings, text, now, isOwner = true, alertRecipient
       settings.dates = dates.filter(day => !removing.has(day));
       const removed = dates.filter(day => removing.has(day));
       reply = removed.length === 1 ? `${removed[0]} 삭제 완료` : `날짜 ${removed.length}개 삭제 완료`;
-      if (isOwner) reply += " · 기본 금·토·일 감시 유지";
+      if (isOwner) reply += " · 기본 금·토 감시 유지";
     }
   } else if (command === "/status") {
     reply = [

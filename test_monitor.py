@@ -27,8 +27,8 @@ def calendar_snapshot(year, month, days):
 class ReopenAlertTest(unittest.TestCase):
     def test_same_count_reopen_alerts_only_for_the_closed_date(self):
         today = datetime(2026, 12, 2, tzinfo=monitor.SEOUL)
-        december = calendar_snapshot(2026, 12, {})
         room = {"rooms": [("일반실 : 2", "예약가능")], "placeholder": None}
+        december = calendar_snapshot(2026, 12, {6: room})
         available = calendar_snapshot(2027, 1, {1: room, 2: room})
         missing = calendar_snapshot(2027, 1, {1: {"padding": True, "placeholder": None}, 2: room})
 
