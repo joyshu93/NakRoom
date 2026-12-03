@@ -44,13 +44,23 @@ export async function sendTelegram(env, recipient, text, keyboard) {
   }
 }
 
-function validUpdate(update) {
-  const message = update?.message;
+function privateInput(update) {
+  const callback = update?.callback_query;
+  const message = callback ? callback.message : update?.message;
+  const sender = callback ? callback.from : message?.from;
+  const chatId = message?.chat?.id;
+  if (message?.chat?.type !== "private" || !Number.isSafeInteger(chatId) || chatId <= 0 ||
+      sender?.id !== chatId || sender.is_bot !== false || !Number.isSafeInteger(update.update_id)) return null;
+  if (callback) {
+    if (!Number.isSafeInteger(message.message_id) || message.message_id <= 0 || !message.date ||
+        typeof callback.id !== "string" || !callback.id.length || callback.id.length > 64 ||
+        typeof callback.data !== "string" || !callback.data.startsWith("cal:") || callback.data.length > 64) return null;
+    return { chatId: String(chatId), callbackData: callback.data, callbackId: callback.id, messageId: message.message_id };
+  }
   const now = Math.floor(Date.now() / 1000);
-  return message?.chat?.type === "private" && Number.isSafeInteger(message.chat.id) && message.chat.id > 0 &&
-    message.from?.id === message.chat.id && message.from.is_bot === false &&
-    Number.isSafeInteger(update.update_id) && Number.isSafeInteger(message.date) && message.date >= now - 600 &&
-    typeof message.text === "string" && message.text.length <= 1500 && Boolean(message.text.trim());
+  if (!Number.isSafeInteger(message.date) || message.date < now - 600 ||
+      typeof message.text !== "string" || message.text.length > 1500 || !message.text.trim()) return null;
+  return { chatId: String(chatId), text: message.text };
 }
 
 export async function handleWebhook(request, env, forward) {
@@ -64,13 +74,21 @@ export async function handleWebhook(request, env, forward) {
   const config = telegramConfig(env);
   if (!config) return new Response(null, { status: 503 });
   const update = await request.json().catch(() => null);
-  if (!validUpdate(update)) return new Response(null, { status: 200 });
+  const input = privateInput(update);
+  if (!input) return new Response(null, { status: 200 });
   try {
-    const chatId = String(update.message.chat.id);
+    const { chatId, callbackId, messageId, ...command } = input;
     const isOwner = chatId === config.owner;
-    const result = await forward({ updateId: update.update_id, text: update.message.text, chatId, isOwner });
+    const result = await forward({ updateId: update.update_id, ...command, chatId, isOwner });
     if (!result.ok) return new Response(null, { status: 502 });
-    const { reply, inviteCode, keyboard } = await result.json();
+    const { reply, inviteCode, keyboard, inlineKeyboard } = await result.json();
+    if (callbackId) {
+      const answer = { callback_query_id: callbackId };
+      if (!reply) return Response.json({ method: "answerCallbackQuery", ...answer });
+      await callTelegram(config.token, "answerCallbackQuery", answer).catch(() => null);
+      return Response.json({ method: "editMessageText", chat_id: chatId, message_id: messageId,
+        text: reply, reply_markup: { inline_keyboard: inlineKeyboard ?? [] } });
+    }
     if (!reply) return new Response(null, { status: 200 });
     let text = reply;
     if (inviteCode && isOwner) {
@@ -78,7 +96,9 @@ export async function handleWebhook(request, env, forward) {
       if (!/^[A-Za-z0-9_]+$/.test(bot?.username ?? "")) return new Response(null, { status: 502 });
       text += "\nhttps://t.me/" + bot.username + "?start=" + encodeURIComponent(inviteCode);
     }
-    return Response.json({ method: "sendMessage", ...messageBody(chatId, text, keyboard) });
+    const body = messageBody(chatId, text, keyboard);
+    if (inlineKeyboard) body.reply_markup = { inline_keyboard: inlineKeyboard };
+    return Response.json({ method: "sendMessage", ...body });
   } catch {
     return new Response(null, { status: 502 });
   }
@@ -96,14 +116,14 @@ export async function manageWebhook(request, env) {
       const status = current.url === target ? "connected" : current.url === previous ? "on_vercel" :
         current.url ? "other_webhook" : "not_connected";
       return Response.json({ status, pendingUpdates: current.pending_update_count,
-        lastErrorAt: current.last_error_date ?? null });
+        lastErrorAt: current.last_error_date ?? null, calendarButtons: current.allowed_updates?.includes("callback_query") ?? false });
     }
     if (current.url && current.url !== target && current.url !== previous) {
       return Response.json({ status: "other_webhook" }, { status: 409 });
     }
     const secret = await webhookSecret(env.NAKROOM_CHECK_KEY);
     const installed = await callTelegram(config.token, "setWebhook", {
-      url: target, secret_token: secret, allowed_updates: ["message"],
+      url: target, secret_token: secret, allowed_updates: ["message", "callback_query"],
     });
     return installed ? Response.json({ status: "connected" }) :
       Response.json({ status: "telegram_rejected_webhook" }, { status: 502 });

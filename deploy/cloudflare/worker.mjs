@@ -109,8 +109,11 @@ export class NakRoomMonitor extends DurableObject {
 
   async command(request) {
     const input = await request.json().catch(() => null);
-    if (!Number.isSafeInteger(input?.updateId) || typeof input?.text !== "string" ||
-        input.text.length > 1500 || typeof input.chatId !== "string" || !/^[1-9]\d{0,15}$/.test(input.chatId) ||
+    const isButton = input?.callbackData !== undefined;
+    const validInput = isButton ? typeof input.callbackData === "string" && input.callbackData.length <= 64
+      : typeof input?.text === "string" && input.text.length <= 1500;
+    if (!Number.isSafeInteger(input?.updateId) || !validInput ||
+        typeof input.chatId !== "string" || !/^[1-9]\d{0,15}$/.test(input.chatId) ||
         typeof input.isOwner !== "boolean") return new Response(null, { status: 400 });
     return json(await this.ctx.storage.transaction(async storage => {
       const recent = await storage.get("recentCommands") ?? [];
@@ -119,7 +122,7 @@ export class NakRoomMonitor extends DurableObject {
       const now = Date.now();
       const settings = settingsFor(await storage.get("settings"), now);
       const community = communityFor(await storage.get("community"));
-      const monitoring = input.isOwner || input.text.trim() === "내 감시 날짜" || /^\/status(?:@\w+)?(?:\s|$)/.test(input.text)
+      const monitoring = !isButton && (input.isOwner || input.text.trim() === "내 감시 날짜" || /^\/status(?:@\w+)?(?:\s|$)/.test(input.text))
         ? await storage.get("monitor") : null;
       const key = menuKey(input.isOwner ? undefined : input.chatId);
       const command = communityCommand(settings, community, input, now, monitoring, await storage.get(key));

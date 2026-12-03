@@ -1,5 +1,5 @@
 import { applyCommand, isoDay, settingsFor } from "./settings.mjs";
-import { mainKeyboard, menuGuide, menuKeyboard, planMenu } from "./menu.mjs";
+import { calendarView, mainKeyboard, menuGuide, menuKeyboard, planCalendarButton, planMenu } from "./menu.mjs";
 import { usageSummary } from "./usage.mjs";
 
 export const ownerKey = "owner";
@@ -26,10 +26,11 @@ export function recipients(settings, community, defaultDates = []) {
 }
 
 export function communityCommand(settings, community, input, now, monitoring, activeMenu) {
-  const { isOwner, chatId } = input;
+  const { isOwner, chatId, callbackData } = input;
   const member = community.members.find(entry => entry.chatId === chatId);
 
   if (!isOwner && !member) {
+    if (callbackData !== undefined) return null;
     const [name, code, ...extra] = input.text.trim().split(/\s+/);
     const invite = community.invite;
     if (name.split("@")[0] !== "/start" || extra.length ||
@@ -42,12 +43,21 @@ export function communityCommand(settings, community, input, now, monitoring, ac
   }
 
   const current = isOwner ? settings : { ...settingsFor(member, now), interval: settings.interval };
-  const { reply, command, menu } = planMenu(input.text, activeMenu, current.dates,
-    community.members, isOwner, now);
-  const result = reply ? { reply } : manageCommand(settings, community, current, input, command, now, monitoring, member);
+  const today = isoDay.format(new Date(now));
+  const planned = callbackData === undefined
+    ? planMenu(input.text, activeMenu, current.dates, community.members, isOwner, now)
+    : planCalendarButton(callbackData, activeMenu, today);
+  if (!planned) return null;
+  const { reply, command, menu } = planned;
+  const result = command ? manageCommand(settings, community, current, input, command, now, monitoring, member) : { reply };
   if (!result) return null;
+  if (menu?.mode === "add") {
+    const calendar = menu.id ? menu : { ...menu, id: crypto.randomUUID().replaceAll("-", "").slice(0, 12) };
+    return { ...calendarView(calendar, today, current.dates, result.reply), menu: calendar };
+  }
+  if (callbackData !== undefined) return { ...result, menu: null, inlineKeyboard: [] };
   const nextMenu = menu?.mode === "remove" && !current.dates.length ? null : menu;
-  const keyboard = menuKeyboard(nextMenu, isoDay.format(new Date(now)), current.dates, community.members, isOwner);
+  const keyboard = menuKeyboard(nextMenu, current.dates, community.members, isOwner);
   return { ...result, menu: nextMenu, keyboard };
 }
 

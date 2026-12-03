@@ -78,13 +78,29 @@ test("a shared scan reports Friday and Saturday to everyone and keeps extra date
 test("new Telegram members see a Korean menu and can add dates by button", () => {
   const { settings, community, invite } = fixture();
   const click = (text, menu) => communityCommand(settings, community, { ...first, text }, now, null, menu);
+  const press = ({ callback_data }, menu) => communityCommand(settings, community, {
+    ...first, callbackData: callback_data,
+  }, now, null, menu);
+  const button = (view, label) => view.inlineKeyboard.flat().find(item => item.text === label);
   const joined = click("/start " + invite());
   assert.match(joined.reply, /등록 완료[\s\S]*NakRoom 사용법/);
   assert.ok(joined.keyboard.flat().includes("날짜 추가"));
   assert.ok(!joined.keyboard.flat().includes("감시 간격"));
   const calendar = click("날짜 추가");
-  assert.ok(calendar.keyboard.flat().includes("12/07"));
-  assert.match(click("12/07", calendar.menu).reply, /추가 완료/);
+  assert.deepEqual(calendar.inlineKeyboard[0].map(item => item.text), Array.from("일월화수목금토"));
+  assert.deepEqual(calendar.inlineKeyboard[1].map(item => item.text), ["·", "·", "·", "·", "3", "4", "5"]);
+  assert.equal(press(calendar.inlineKeyboard[1][2], calendar.menu), null);
+  assert.equal(press(button(calendar, "7"), click("날짜 추가").menu), null);
+  const january = press(button(calendar, "다음 달 ›"), calendar.menu);
+  assert.match(january.reply, /2027년 1월/);
+  assert.equal(press(button(calendar, "7"), january.menu), null);
+  const december = press(button(january, "‹ 이전 달"), january.menu);
+  const added = press(button(december, "7"), december.menu);
+  assert.match(added.reply, /2026-12-07\(월\) 추가 완료/);
+  assert.ok(button(added, "7✓"));
+  const another = press(button(added, "13"), added.menu);
+  assert.match(another.reply, /2026-12-13\(일\) 추가 완료/);
+  assert.equal(press(button(another, "완료"), another.menu).menu, null);
   assert.match(click("내 감시 날짜").reply, /2026-12-07/);
   assert.deepEqual(settings.dates, ["2026-12-09"]);
   click("/add 2027-02-02 2026-12-08");
@@ -93,6 +109,6 @@ test("new Telegram members see a Korean menu and can add dates by button", () =>
   assert.match(status.reply, /조회 대기 · 2026-12-08, 2027-02-02/);
   assert.doesNotMatch(status.reply, /2026-12-09/);
   const remove = click("날짜 삭제");
-  assert.ok(remove.keyboard.flat().includes("2026-12-07"));
-  assert.match(click("2026-12-07", remove.menu).reply, /삭제 완료/);
+  assert.ok(remove.keyboard.flat().includes("2026-12-07(월)"));
+  assert.match(click("2026-12-07(월)", remove.menu).reply, /2026-12-07\(월\) 삭제 완료/);
 });

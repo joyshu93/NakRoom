@@ -4,6 +4,11 @@ const startMinute = 6 * 60;
 const intervalDefault = 15;
 const dateLimit = 80;
 export const isoDay = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Seoul", dateStyle: "short" });
+export const weekdays = Array.from("일월화수목금토");
+
+export function dateWithWeekday(date) {
+  return `${date}(${weekdays[new Date(date + "T00:00:00Z").getUTCDay()]})`;
+}
 
 export function shouldScan(scheduledTime, interval) {
   const seoul = new Date(scheduledTime + 9 * 60 * 60 * 1000);
@@ -60,14 +65,14 @@ export function applyCommand(settings, text, now, isOwner = true, secondsPerScan
       } else {
         settings.dates = combined;
         const added = combined.filter(date => !dates.includes(date));
-        if (added.length === 1) reply = `${added[0]} 추가 완료`;
+        if (added.length === 1) reply = `${dateWithWeekday(added[0])} 추가 완료`;
         else reply = added.length ? `날짜 ${added.length}개 추가 완료` : "이미 추가된 날짜";
       }
     } else {
       const removing = new Set(args);
       settings.dates = dates.filter(day => !removing.has(day));
       const removed = dates.filter(day => removing.has(day));
-      reply = removed.length === 1 ? `${removed[0]} 삭제 완료` : `날짜 ${removed.length}개 삭제 완료`;
+      reply = removed.length === 1 ? `${dateWithWeekday(removed[0])} 삭제 완료` : `날짜 ${removed.length}개 삭제 완료`;
       reply += " · 기본 금·토 감시 유지";
     }
   } else if (command === "/status") {

@@ -1,4 +1,4 @@
-import { isoDay } from "./settings.mjs";
+import { dateWithWeekday, isoDay, weekdays } from "./settings.mjs";
 
 export function mainKeyboard(isOwner) {
   const rows = [["내 감시 날짜", "사용법"], ["날짜 추가", "날짜 삭제"]];
@@ -20,7 +20,6 @@ export function menuGuide(isOwner) {
 
 const monthFor = (today) => today.slice(0, 7);
 const dateInMonth = (month, day) => month + "-" + String(day).padStart(2, "0");
-const dateLabel = (date) => date.slice(5).replace("-", "/");
 const rowsOf = (list, width) => Array.from({ length: Math.ceil(list.length / width) },
   (_, index) => list.slice(index * width, (index + 1) * width));
 
@@ -29,11 +28,38 @@ function shiftMonth(month, offset) {
   return new Date(Date.UTC(year, number - 1 + offset, 1)).toISOString().slice(0, 7);
 }
 
-function monthDates(month, today) {
-  const [year, number] = month.split("-").map(Number);
+export function calendarView(menu, today, dates, notice) {
+  const [year, number] = menu.month.split("-").map(Number);
+  const firstWeekday = new Date(Date.UTC(year, number - 1, 1)).getUTCDay();
   const days = new Date(Date.UTC(year, number, 0)).getUTCDate();
-  return Array.from({ length: days }, (_, index) => dateInMonth(month, index + 1))
-    .filter(date => date >= today);
+  const slots = Math.ceil((firstWeekday + days) / 7) * 7;
+  const registered = new Set(dates);
+  const button = (text, action = "idle") => ({ text, callback_data: `cal:${menu.id}:${menu.month}:${action}` });
+  const cells = Array.from({ length: slots }, (_, index) => {
+    const day = index - firstWeekday + 1;
+    if (day < 1 || day > days) return button("·");
+    const date = dateInMonth(menu.month, day);
+    if (date < today) return button("·");
+    return button(`${day}${registered.has(date) ? "✓" : ""}`, day);
+  });
+  const navigation = menu.month > monthFor(today) ? [button("‹ 이전 달", "prev")] : [];
+  navigation.push(button("다음 달 ›", "next"));
+  const reply = [`${year}년 ${number}월 · 날짜 추가`,
+    notice ?? "여러 날짜는 차례로 선택 · 미오픈 날짜는 공개 후 조회"].join("\n");
+  return { reply, inlineKeyboard: [weekdays.map(day => button(day)), ...rowsOf(cells, 7),
+    navigation, [button("완료", "done")]] };
+}
+
+export function planCalendarButton(data, menu, today) {
+  const match = /^cal:([a-f\d]{12}):(\d{4}-\d{2}):(prev|next|done|[1-9]\d?)$/.exec(data);
+  if (!match || menu?.mode !== "add" || match[1] !== menu.id || match[2] !== menu.month) return null;
+  const action = match[3];
+  if (action === "done") return { reply: "날짜 선택 완료", menu: null };
+  if (action === "next" || action === "prev") {
+    const shifted = shiftMonth(menu.month, action === "next" ? 1 : -1);
+    return { menu: { ...menu, month: shifted < monthFor(today) ? monthFor(today) : shifted } };
+  }
+  return { command: "/add " + dateInMonth(menu.month, Number(action)), menu };
 }
 
 function manualDate(value, month) {
@@ -43,13 +69,8 @@ function manualDate(value, month) {
   return dateInMonth(month.slice(0, 4) + "-" + match[1].padStart(2, "0"), Number(match[2]));
 }
 
-export function menuKeyboard(menu, date, dates, members, isOwner) {
-  if (menu?.mode === "add") {
-    const buttons = monthDates(menu.month, date).map(day => dateLabel(day));
-    const navigation = menu.month > monthFor(date) ? ["이전 달", "다음 달"] : ["다음 달"];
-    return [...rowsOf(buttons, 5), navigation, ["완료"]];
-  }
-  if (menu?.mode === "remove") return [...rowsOf(dates, 3), ["완료"]];
+export function menuKeyboard(menu, dates, members, isOwner) {
+  if (menu?.mode === "remove") return [...rowsOf(dates.map(dateWithWeekday), 2), ["완료"]];
   if (menu?.mode === "interval") return [["15분", "20분", "30분"], ["5분", "10분", "60분"], ["완료"]];
   if (menu?.mode === "members") return [["초대 링크", "등록 목록"], ["등록 해제", "완료"]];
   if (menu?.mode === "revoke") return [...rowsOf(members.map(({ number }) => number + "번"), 5), ["완료"]];
@@ -84,13 +105,14 @@ export function planMenu(text, current, dates, members, isOwner, now) {
   } else if (menu?.mode === "add") {
     if (input === "다음 달" || input === "이전 달") {
       const month = shiftMonth(menu.month, input === "다음 달" ? 1 : -1);
-      menu = { mode: "add", month: month < monthFor(today) ? monthFor(today) : month };
+      menu = { ...menu, month: month < monthFor(today) ? monthFor(today) : month };
     } else {
       const selected = input.split(/[\s,]+/).map(item => manualDate(item, menu.month));
       return { command: "/add " + selected.join(" "), menu };
     }
   } else if (menu?.mode === "remove") {
-    return { command: "/remove " + input.split(/[\s,]+/).map(item => manualDate(item, monthFor(today))).join(" "), menu };
+    const selected = input.split(/[\s,]+/).map(item => manualDate(item.replace(/\([일월화수목금토]\)$/, ""), monthFor(today)));
+    return { command: "/remove " + selected.join(" "), menu };
   } else if (isOwner && menu?.mode === "interval") {
     return { command: "/interval " + input.replace(/분$/, "").trim(), menu: null };
   } else if (isOwner && menu?.mode === "revoke") {
@@ -98,6 +120,5 @@ export function planMenu(text, current, dates, members, isOwner, now) {
   } else {
     return { reply: "아래 메뉴에서 선택", menu: null };
   }
-  const [year, month] = menu.month.split("-");
-  return { reply: `${year}년 ${Number(month)}월 · 날짜 선택\n여러 날짜는 차례로 선택 · 미오픈 날짜는 공개 후 조회`, menu };
+  return { menu };
 }
