@@ -46,7 +46,7 @@ test("Telegram accepts only signed private commands and distinguishes the owner"
 
 test("calendar buttons edit the private calendar message and acknowledge every accepted tap", async (t) => {
   const { post } = fixture(t);
-  const calendar = [[{ text: "25✓", style: "danger", callback_data: "cal:abcdef012345:2026-12:25" }]];
+  const calendar = [[{ text: "🔴25✓", callback_data: "cal:abcdef012345:2026-12:25" }]];
   const callback = { id: "button-tap", data: calendar[0][0].callback_data,
     from: { id: 200, is_bot: false }, message: { message_id: 50, date: 1, chat: { id: 200, type: "private" } } };
   const forward = t.mock.fn(async (command) => {
