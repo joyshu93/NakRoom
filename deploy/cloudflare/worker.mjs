@@ -1,13 +1,14 @@
 import { DurableObject } from "cloudflare:workers";
 import { formatReport, queueReports } from "./availability.mjs";
+import { calendarPage } from "./calendar-page.mjs";
 import { communityCommand, communityFor, ownerKey, recipients } from "./community.mjs";
 import { mainKeyboard } from "./menu.mjs";
-import { settingsFor, shouldScan } from "./settings.mjs";
-import { handleWebhook, manageWebhook, sendTelegram } from "./telegram.mjs";
+import { applyCommand, isDate, isoDay, settingsFor, shouldScan } from "./settings.mjs";
+import { calendarIdentity, handleWebhook, manageWebhook, sendTelegram } from "./telegram.mjs";
 import { quotaWarning, recordCpu, usageSummary } from "./usage.mjs";
 
 const loginCooldown = 24 * 60 * 60 * 1000;
-const json = (data) => Response.json(data, { headers: { "Cache-Control": "no-store" } });
+const json = (data, status = 200) => Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
 const menuKey = (chatId) => "menu:" + (chatId ?? ownerKey);
 
 function monitor(env) {
@@ -28,6 +29,17 @@ export default {
     if (path === "/telegram" && request.method === "POST") {
       return handleWebhook(request, env, body =>
         monitor(env).fetch("https://internal/command", { method: "POST", body: JSON.stringify(body) }));
+    }
+    if (path === "/calendar" && request.method === "GET") return calendarPage();
+    if (path === "/calendar/dates" && request.method === "POST") {
+      if (Number(request.headers.get("Content-Length")) > 16384) return json({ error: "invalid_request" }, 413);
+      const input = await request.json().catch(() => null);
+      const identity = await calendarIdentity(input?.initData, env);
+      if (!identity) return json({ error: "telegram_required" }, 401);
+      if (input.date !== undefined && !isDate(input.date)) return json({ error: "invalid_date" }, 400);
+      return monitor(env).fetch("https://internal/calendar/dates", {
+        method: "POST", body: JSON.stringify({ ...identity, date: input.date }),
+      });
     }
     if (!authorized(request, env)) return new Response(null, { status: 404 });
     if (path === "/telegram" && ["GET", "PUT"].includes(request.method)) {
@@ -53,6 +65,7 @@ export class NakRoomMonitor extends DurableObject {
   async fetch(request) {
     const path = new URL(request.url).pathname;
     if (path === "/command") return this.command(request);
+    if (path === "/calendar/dates") return this.calendarDates(request);
     if (path === "/status") {
       const state = await this.ctx.storage.get("monitor");
       const { settings, community } = await this.subscriptions();
@@ -140,6 +153,30 @@ export class NakRoomMonitor extends DurableObject {
   async subscriptions(now = Date.now()) {
     const stored = await this.ctx.storage.get(["settings", "community"]);
     return { settings: settingsFor(stored.get("settings"), now), community: communityFor(stored.get("community")) };
+  }
+
+  async calendarDates(request) {
+    const { chatId, isOwner, date } = await request.json();
+    return this.ctx.storage.transaction(async storage => {
+      const now = Date.now();
+      const today = isoDay.format(new Date(now));
+      const community = isOwner ? null : communityFor(await storage.get("community"));
+      const member = community?.members.find(entry => entry.chatId === chatId);
+      if (!isOwner && !member) return json({ error: "not_registered" }, 403);
+      const settings = settingsFor(isOwner ? await storage.get("settings") : member, now);
+      if (!date) return json({ today, dates: settings.dates });
+
+      const before = settings.dates.length;
+      const { reply } = applyCommand(settings, "/add " + date, now, isOwner);
+      if (settings.dates.length > before) {
+        if (isOwner) await storage.put("settings", settings);
+        else {
+          member.dates = settings.dates;
+          await storage.put("community", community);
+        }
+      }
+      return json({ today, dates: settings.dates, reply });
+    });
   }
 
   async run() {

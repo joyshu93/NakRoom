@@ -94,8 +94,8 @@ export function planMenu(text, current, dates, members, isOwner, now) {
   if (input === "완료" || input === "메뉴") return { reply: "NakRoom 메뉴", menu: null };
   if (input === "사용법") return { reply: menuGuide(isOwner), menu: null };
   if (input === "내 감시 날짜") return { command: "/status", menu: null };
-  if (input === "날짜 추가") menu = { mode: "add", month: monthFor(today) };
-  else if (input === "날짜 삭제") {
+  if (input === "날짜 추가") return { reply: "날짜 추가", openCalendar: true, menu: null };
+  if (input === "날짜 삭제") {
     return dates.length
       ? { reply: "삭제할 날짜 선택", menu: { mode: "remove" } }
       : { reply: "추가한 날짜 없음", menu: null };

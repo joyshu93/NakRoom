@@ -48,7 +48,8 @@ export function communityCommand(settings, community, input, now, monitoring, ac
     ? planMenu(input.text, activeMenu, current.dates, community.members, isOwner, now)
     : planCalendarButton(callbackData, activeMenu, today);
   if (!planned) return null;
-  const { reply, command, menu } = planned;
+  const { reply, command, menu, openCalendar } = planned;
+  if (openCalendar) return { reply, openCalendar, menu };
   const result = command ? manageCommand(settings, community, current, input, command, now, monitoring, member) : { reply };
   if (!result) return null;
   if (menu?.mode === "add") {

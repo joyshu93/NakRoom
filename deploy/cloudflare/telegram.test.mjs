@@ -8,7 +8,8 @@ function fixture(t) {
     Object.defineProperty(crypto.subtle, "timingSafeEqual", { value: timingSafeEqual, configurable: true });
     t.after(() => { delete crypto.subtle.timingSafeEqual; });
   }
-  const env = { NAKROOM_CHECK_KEY: "test-key", TELEGRAM_BOT_TOKEN: "123:fake", TELEGRAM_CHAT_ID: "100" };
+  const env = { NAKROOM_CHECK_KEY: "test-key", TELEGRAM_BOT_TOKEN: "123:fake", TELEGRAM_CHAT_ID: "100",
+    NAKROOM_TELEGRAM_WEBHOOK: "https://worker.example/telegram" };
   const secret = createHmac("sha256", env.NAKROOM_CHECK_KEY).update("nakroom-telegram-webhook").digest("hex");
   const post = (update, forward, signature = secret) => handleWebhook(new Request("https://worker.example/telegram", {
     method: "POST", headers: { "X-Telegram-Bot-Api-Secret-Token": signature },
@@ -42,6 +43,19 @@ test("Telegram accepts only signed private commands and distinguishes the owner"
     reply_markup: { keyboard: [["내 감시 날짜"]], resize_keyboard: true, is_persistent: true },
   });
   assert.equal(forward.mock.callCount(), 2);
+});
+
+test("the date-add message opens the calendar as a Telegram Mini App", async (t) => {
+  const { post } = fixture(t);
+  const response = await post({ update_id: 81, message: {
+    chat: { id: 100, type: "private" }, from: { id: 100, is_bot: false },
+    date: Math.floor(Date.now() / 1000), text: "날짜 추가",
+  } }, async () => Response.json({ reply: "날짜 추가", openCalendar: true }));
+  const body = await response.json();
+  assert.equal(body.method, "sendMessage");
+  assert.deepEqual(body.reply_markup.inline_keyboard, [[{ text: "달력 열기", web_app: {
+    url: "https://worker.example/calendar",
+  } }]]);
 });
 
 test("calendar buttons edit the private calendar message and acknowledge every accepted tap", async (t) => {

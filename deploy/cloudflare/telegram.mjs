@@ -5,13 +5,44 @@ function telegramConfig(env) {
   return { token, owner };
 }
 
+async function hmac256(key, data) {
+  const signingKey = await crypto.subtle.importKey("raw", key, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return crypto.subtle.sign("HMAC", signingKey, new TextEncoder().encode(data));
+}
+
 async function webhookSecret(key) {
   if (!key) return null;
-  const encoder = new TextEncoder();
-  const signingKey = await crypto.subtle.importKey("raw", encoder.encode(key),
-    { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  const bytes = await crypto.subtle.sign("HMAC", signingKey, encoder.encode("nakroom-telegram-webhook"));
+  const bytes = await hmac256(new TextEncoder().encode(key), "nakroom-telegram-webhook");
   return [...new Uint8Array(bytes)].map(byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+export async function calendarIdentity(initData, env) {
+  const config = telegramConfig(env);
+  if (!config || typeof initData !== "string" || initData.length > 8192) return null;
+  const fields = new URLSearchParams(initData);
+  if (fields.size !== new Set(fields.keys()).size) return null;
+  const hash = fields.get("hash");
+  const issuedAt = Number(fields.get("auth_date"));
+  const now = Math.floor(Date.now() / 1000);
+  if (!/^[a-f0-9]{64}$/.test(hash ?? "") || !Number.isSafeInteger(issuedAt) || issuedAt < now - 3600 || issuedAt > now + 30) return null;
+
+  fields.delete("hash");
+  fields.sort();
+  const data = [...fields].map(([key, value]) => `${key}=${value}`).join("\n");
+  const secret = await hmac256(new TextEncoder().encode("WebAppData"), config.token);
+  const expected = await hmac256(secret, data);
+  const signature = Uint8Array.from(hash.match(/../g), byte => parseInt(byte, 16));
+  if (!crypto.subtle.timingSafeEqual(signature, new Uint8Array(expected))) return null;
+
+  let user;
+  try {
+    user = JSON.parse(fields.get("user"));
+  } catch {
+    return null;
+  }
+  if (!Number.isSafeInteger(user?.id) || user.id <= 0 || user.is_bot === true) return null;
+  const chatId = String(user.id);
+  return { chatId, isOwner: chatId === config.owner };
 }
 
 function keyboardMarkup(keyboard) {
@@ -81,7 +112,7 @@ export async function handleWebhook(request, env, forward) {
     const isOwner = chatId === config.owner;
     const result = await forward({ updateId: update.update_id, ...command, chatId, isOwner });
     if (!result.ok) return new Response(null, { status: 502 });
-    const { reply, inviteCode, keyboard, inlineKeyboard } = await result.json();
+    const { reply, inviteCode, keyboard, inlineKeyboard, openCalendar } = await result.json();
     if (callbackId) {
       const answer = { callback_query_id: callbackId };
       if (!reply) return Response.json({ method: "answerCallbackQuery", ...answer });
@@ -97,7 +128,10 @@ export async function handleWebhook(request, env, forward) {
       text += "\nhttps://t.me/" + bot.username + "?start=" + encodeURIComponent(inviteCode);
     }
     const body = messageBody(chatId, text, keyboard);
-    if (inlineKeyboard) body.reply_markup = { inline_keyboard: inlineKeyboard };
+    if (openCalendar) {
+      const url = new URL("/calendar", env.NAKROOM_TELEGRAM_WEBHOOK).href;
+      body.reply_markup = { inline_keyboard: [[{ text: "달력 열기", web_app: { url } }]] };
+    } else if (inlineKeyboard) body.reply_markup = { inline_keyboard: inlineKeyboard };
     return Response.json({ method: "sendMessage", ...body });
   } catch {
     return new Response(null, { status: 502 });

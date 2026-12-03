@@ -4,6 +4,9 @@ compatibility_date = "2026-11-28"
 workers_dev = true
 preview_urls = false
 
+[assets]
+directory = "./assets"
+
 [vars]
 NAKROOM_VERCEL_ENDPOINT = "https://nakroom-seoul.vercel.app/api/check"
 NAKROOM_TELEGRAM_WEBHOOK = "https://nakroom-monitor.positionguard-joyshu.workers.dev/telegram"

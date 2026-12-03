@@ -75,7 +75,7 @@ test("a shared scan reports Friday and Saturday to everyone and keeps extra date
   }
 });
 
-test("new Telegram members see a Korean menu and can add dates by button", () => {
+test("registered members can open the new calendar and still use an earlier calendar message", () => {
   const { settings, community, invite } = fixture();
   const click = (text, menu) => communityCommand(settings, community, { ...first, text }, now, null, menu);
   const press = ({ callback_data }, menu) => communityCommand(settings, community, {
@@ -86,18 +86,20 @@ test("new Telegram members see a Korean menu and can add dates by button", () =>
   assert.match(joined.reply, /등록 완료[\s\S]*NakRoom 사용법/);
   assert.ok(joined.keyboard.flat().includes("날짜 추가"));
   assert.ok(!joined.keyboard.flat().includes("감시 간격"));
-  const calendar = click("날짜 추가");
+  const launch = click("날짜 추가");
+  assert.deepEqual(launch, { reply: "날짜 추가", openCalendar: true, menu: null });
+  const calendar = click("이전 달", { mode: "add", month: "2026-12", id: "abcdef012345" });
   assert.deepEqual(calendar.inlineKeyboard[0].map(item => item.text), Array.from("일월화수목금토"));
   assert.deepEqual(calendar.inlineKeyboard[1].map(item => item.text), ["·", "·", "·", "·", "3", "4", "5"]);
   assert.match(calendar.reply, /🔴 주말·공휴일 · 5, 6, 12, 13, 19, 20, 25, 26, 27$/);
   const christmas = press(button(calendar, "25"), calendar.menu);
   const yearEnd = press(button(christmas, "31"), christmas.menu);
   assert.match(yearEnd.reply, /👁 내가 추가한 날짜 · 🔴25, 31$/);
-  assert.match(click("날짜 추가").reply, /👁 내가 추가한 날짜 · 🔴25, 31$/);
+  assert.match(click("이전 달", calendar.menu).reply, /👁 내가 추가한 날짜 · 🔴25, 31$/);
   const dateLabels = yearEnd.inlineKeyboard.slice(1, -2).flat().map(item => item.text).filter(label => label !== "·");
   assert.deepEqual(dateLabels, Array.from({ length: 29 }, (_, index) => String(index + 3)));
   assert.equal(press(calendar.inlineKeyboard[1][2], calendar.menu), null);
-  assert.equal(press(button(calendar, "7"), click("날짜 추가").menu), null);
+  assert.equal(press(button(calendar, "7"), launch.menu), null);
   const january = press(button(calendar, "다음 달 ›"), calendar.menu);
   assert.match(january.reply, /2027년 1월/);
   const february = press(button(january, "다음 달 ›"), january.menu);
