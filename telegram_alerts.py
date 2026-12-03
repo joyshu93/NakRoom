@@ -63,9 +63,10 @@ class TelegramAlerts:
             raise TelegramError(f"{len(failures)}명에게 전송하지 못했습니다. {failures[0]}")
 
 
-def load():
+def load(config=None):
+    config = CONFIG if config is None else config
     try:
-        settings = json.loads(CONFIG.read_text(encoding="utf-8"))
+        settings = json.loads(config.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return None
     except (OSError, ValueError):
@@ -75,8 +76,8 @@ def load():
     return TelegramAlerts(settings.get("token"), settings.get("chat_ids", [settings.get("chat_id")]))
 
 
-def setup(group=False, add_recipient=False):
-    existing = load() if group or add_recipient else None
+def setup(group=False, add_recipient=False, config=None):
+    existing = load(config) if group or add_recipient else None
     if add_recipient and not existing:
         raise TelegramError("먼저 --setup-telegram으로 본인의 개인 채팅을 연결하세요.")
     token = existing.token if existing else getpass.getpass(
@@ -113,23 +114,24 @@ def setup(group=False, add_recipient=False):
                 recipient = TelegramAlerts(token, [chat["id"]])
                 recipient.send("낙산연수원 알림 연결이 완료되었습니다.")
                 chat_ids = (*existing.chat_ids, chat["id"]) if add_recipient else recipient.chat_ids
-                save(TelegramAlerts(token, chat_ids))
+                save(TelegramAlerts(token, chat_ids), config)
                 print("텔레그램 연결 완료. 봇 채팅에서 시험 메시지를 확인하세요.")
                 return
     raise TelegramError("3분 안에 연결 문구를 받지 못했습니다. 명령을 다시 실행하세요.")
 
 
-def save(alerts):
+def save(alerts, config=None):
+    config = CONFIG if config is None else config
     temporary = None
     try:
-        CONFIG.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(mode="w", dir=CONFIG.parent, delete=False) as output:
+        config.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(mode="w", dir=config.parent, delete=False) as output:
             temporary = Path(output.name)
             json.dump({"token": alerts.token, "chat_ids": alerts.chat_ids}, output)
-        os.replace(temporary, CONFIG)
+        os.replace(temporary, config)
         temporary = None
     except OSError:
-        raise TelegramError("맥에 텔레그램 설정을 저장하지 못했습니다.") from None
+        raise TelegramError("텔레그램 설정을 저장하지 못했습니다.") from None
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)

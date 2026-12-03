@@ -1,0 +1,15 @@
+{
+  "regions": [
+    "icn1"
+  ],
+  "functions": {
+    "api/check.js": {
+      "maxDuration": 60,
+      "includeFiles": "node_modules/@sparticuz/chromium/bin/**"
+    },
+    "api/telegram.js": {
+      "maxDuration": 20
+    }
+  },
+  "installCommand": "npm ci --ignore-scripts"
+}

@@ -43,3 +43,59 @@ python3 -m venv .venv
 ### 그룹 없이 개인 수신자 추가
 
 프로젝트 폴더에서 `.venv/bin/python monitor.py --add-telegram-recipient`를 실행합니다. 추가할 사람에게 터미널에 나온 **봇 링크와 일회용 연결 문구**를 전달합니다. 상대가 봇의 1:1 채팅에서 **시작**을 누르고 그 문구를 3분 안에 보내면 등록됩니다. 감시 프로그램을 다시 실행하면 기존 수신자와 새 수신자 모두 알림을 받습니다. 여러 명을 추가하려면 한 사람씩 반복합니다.
+
+## PC를 끄고 클라우드에서 감시
+
+Cloudflare Workers는 기본 15분 간격으로 매시 00·15·30·45분에 서울 Vercel 함수에 조회를 요청합니다. 한국 시간 06:00부터 다음 날 02:00 직전까지 조회합니다. Vercel의 브라우저가 이지웰에 접속해 예약 달력을 읽습니다. Cloudflare Durable Object에는 감시 설정, 암호화한 로그인 세션, 직전 객실 상태, 전송을 기다리는 알림을 저장합니다. 조회에 실패하거나 달력이 덜 로드되면 직전에 확인한 객실 상태를 유지합니다.
+
+운영에 필요한 Vercel 프로젝트는 `deploy/vercel`, Worker는 `deploy/cloudflare`에 있습니다. Vercel Production에 `EZWEL_LOGIN_ID`, `EZWEL_PASSWORD`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `NAKROOM_SESSION_KEY`(32바이트 키의 16진수 값), `NAKROOM_CHECK_KEY`를 Secret으로 저장한 뒤 배포합니다. Worker에도 같은 `NAKROOM_CHECK_KEY`를 Secret으로 저장합니다. Vercel 프로젝트가 다르면 Worker의 `NAKROOM_VERCEL_ENDPOINT`를 해당 함수 주소로 설정합니다.
+
+세션이 만료되면 정상 로그인 화면에서 다시 로그인합니다. 사이트가 로그인을 받지 않으면 계정에 연속 요청을 보내지 않도록 다음 자동 로그인 시도까지 24시간 기다립니다. 새벽 02:00부터 06:00 전까지 열렸다가 다시 마감된 객실은 놓칠 수 있습니다.
+
+개인 알림을 받는 텔레그램 1:1 채팅에서 명령을 보낼 수 있습니다.
+
+- `/status`로 현재 간격과 추가 날짜를 확인합니다.
+- `/interval 30`은 매시 00분과 30분에 조회합니다. 60의 약수는 매시 00분에 맞추고, 그 외 간격은 오전 6시부터 같은 간격으로 조회합니다. 예상 CPU는 실측에 바탕을 둔 조회당 4.4초로 계산합니다. 30일 예상치가 무료 한도 4시간 이상이면 현재 설정을 유지하고 이유를 알려줍니다.
+- `/add 2027-01-04 2027-01-08`처럼 날짜를 여러 개 추가할 수 있습니다. 이번 달과 다음 달 날짜를 조회하고, 이후 날짜는 해당 월이 범위에 들어올 때 자동으로 감시합니다.
+- `/remove 2027-01-04`는 추가 목록에서 날짜를 삭제합니다. 기본 감시 대상에 해당하는 금·토·일은 계속 조회합니다.
+
+명령을 연결하려면 Vercel Production에 Worker 주소를 `NAKROOM_WORKER_URL`로 설정합니다. 배포 후 Vercel의 `/api/telegram`에 기존 `NAKROOM_CHECK_KEY`를 Bearer 인증으로 사용해 `PUT`을 보내 Telegram 웹훅을 연결합니다. Worker Cron Trigger는 매분 설정을 읽고, 실제 조회 시간이 된 경우에만 Vercel을 호출합니다.
+
+## Linux 서버에서 자동 감시
+
+상시 켜져 있는 Linux 서버에 Chrome과 Python을 설치하고, `~/NakRoom`에 프로젝트를 둡니다. 서버에서 최초 로그인과 재로그인을 할 때 Chrome 창을 열 수 있는 데스크톱 세션을 사용합니다. 설치와 감시는 같은 일반 사용자 계정에서 진행합니다.
+
+1. 가상환경을 만들고 서버에서 텔레그램을 연결합니다.
+
+   ```sh
+   cd ~/NakRoom
+   python3 -m venv .venv
+   .venv/bin/python -m pip install -r requirements.txt
+   .venv/bin/python monitor.py --data-dir "$HOME/.local/share/nakroom" --setup-telegram
+   ```
+
+   그룹 연결, 수신자 추가, 알림 시험 명령에도 같은 `--data-dir`을 붙입니다.
+
+2. Chrome을 띄워 이지웰에 로그인한 다음 창 없이 같은 달력을 읽을 수 있는지 확인합니다. 두 명령에서 **확인 완료**가 표시되면 서비스를 등록할 수 있습니다.
+
+   ```sh
+   .venv/bin/python monitor.py --data-dir "$HOME/.local/share/nakroom" --once
+   .venv/bin/python monitor.py --data-dir "$HOME/.local/share/nakroom" --headless --once
+   ```
+
+   예약 주소가 변경됐다면 확인 명령에 `--url '예약 페이지의 HTTPS 주소'`를 추가합니다. 서비스에도 같은 주소를 사용하려면 `~/.config/nakroom/environment` 파일에 `NAKROOM_RESERVATION_URL='예약 페이지의 HTTPS 주소'`를 저장합니다. 주소에는 개인 로그인 토큰을 포함하지 마세요.
+
+3. `systemd` 서비스를 시작합니다. `enable-linger`를 설정하면 서버에서 로그아웃하거나 재부팅한 뒤에도 서비스가 실행됩니다.
+
+   ```sh
+   mkdir -p ~/.config/systemd/user
+   cp deploy/nakroom.service ~/.config/systemd/user/
+   sudo loginctl enable-linger "$USER"
+   systemctl --user daemon-reload
+   systemctl --user enable --now nakroom.service
+   journalctl --user -u nakroom.service -f
+   ```
+
+서버의 기본 확인 간격은 5분이며, 각 확인의 시작 시간을 기준으로 다음 확인을 예약합니다. 확인에 5분이 넘게 걸리면 끝난 뒤 다음 확인을 시작합니다. 간격을 바꾸려면 `~/.config/nakroom/environment`에서 `NAKROOM_INTERVAL_MINUTES=10`처럼 분 단위로 설정하고 서비스를 재시작하세요.
+
+서버는 Chrome 프로필, 객실 상태, 텔레그램 설정을 `~/.local/share/nakroom`에 저장합니다. 세션이 만료되면 텔레그램 알림이 옵니다. `systemctl --user stop nakroom.service`로 감시를 멈추고 2단계의 Chrome 창에서 다시 로그인한 뒤 `systemctl --user start nakroom.service`로 재개하세요.

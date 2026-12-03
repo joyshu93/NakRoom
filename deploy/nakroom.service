@@ -1,0 +1,16 @@
+[Unit]
+Description=Naksan lodge availability monitor
+
+[Service]
+WorkingDirectory=%h/NakRoom
+Environment=NAKROOM_INTERVAL_MINUTES=5
+EnvironmentFile=-%h/.config/nakroom/environment
+ExecStart=%h/NakRoom/.venv/bin/python -u monitor.py --headless --interval ${NAKROOM_INTERVAL_MINUTES} --data-dir %h/.local/share/nakroom
+UMask=0077
+Restart=on-failure
+RestartSec=60s
+KillMode=mixed
+KillSignal=SIGINT
+
+[Install]
+WantedBy=default.target

@@ -1,10 +1,14 @@
 import argparse
 import calendar
+import os
 import re
+import sqlite3
 import subprocess
 import sys
 import time
+from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 from urllib.parse import urlsplit
 
 if __package__:
@@ -65,11 +69,15 @@ def read_month(snapshot, year, month, days):
         return None
 
     availability = {}
+    closed_dates = set()
     for day in days:
         cell = cells[day.day - 1]
-        if not cell["rooms"] and not cell["padding"]:
-            if cell.get("placeholder") not in {"휴관일", "예약마감"}:
+        if not cell["rooms"]:
+            if cell.get("placeholder") in {"휴관일", "예약마감"}:
+                closed_dates.add(day)
+            elif not cell["padding"]:
                 return None
+            continue
         for label, status in cell["rooms"]:
             match = ROOM.fullmatch(label or "")
             if not match or status not in {"예약가능", "예약마감"}:
@@ -79,7 +87,7 @@ def read_month(snapshot, year, month, days):
             if status == "예약가능" and count == 0:
                 return None
             availability[(day, room.strip())] = count if status == "예약가능" else 0
-    return availability
+    return availability, closed_dates
 
 
 def scan(driver, wait, today):
@@ -96,19 +104,20 @@ def scan(driver, wait, today):
             raise LoginRequired
         return browser.execute_script(READ_CALENDAR)
 
-    result = {}
+    availability = {}
+    closed_dates = set()
     for index, (year, month) in enumerate(months):
         if index:
             driver.find_element(By.CSS_SELECTOR, ".calendar-header .btn-next").click()
         days = [day for day in dates if (day.year, day.month) == (year, month)]
 
         def loaded(browser):
-            availability = read_month(snapshot(browser), year, month, days)
-            # A loaded month can have no room lists on any monitored day.
-            return (availability,) if availability is not None else False
+            return read_month(snapshot(browser), year, month, days)
 
-        result.update(wait.until(loaded)[0])
-    return result
+        month_availability, month_closed_dates = wait.until(loaded)
+        availability.update(month_availability)
+        closed_dates.update(month_closed_dates)
+    return availability, closed_dates
 
 
 def changes(previous, current):
@@ -121,6 +130,27 @@ def changes(previous, current):
             day, room = key
             weekday = "월화수목금토일"[day.weekday()]
             yield key, f"{day:%m/%d}({weekday}) {room} {count}개 · {label}"
+
+
+def load_availability(path):
+    with closing(sqlite3.connect(path)) as database, database:
+        database.execute(
+            "CREATE TABLE IF NOT EXISTS availability ("
+            "day TEXT NOT NULL, room TEXT NOT NULL, count INTEGER NOT NULL, PRIMARY KEY (day, room))"
+        )
+        return {
+            (date.fromisoformat(day), room): count
+            for day, room, count in database.execute("SELECT day, room, count FROM availability")
+        }
+
+
+def save_availability(path, availability):
+    with closing(sqlite3.connect(path)) as database, database:
+        database.execute("DELETE FROM availability")
+        database.executemany(
+            "INSERT INTO availability (day, room, count) VALUES (?, ?, ?)",
+            ((day.isoformat(), room, count) for (day, room), count in availability.items()),
+        )
 
 
 def notify(title, message, telegram=None, telegram_suffix=""):
@@ -148,6 +178,9 @@ def main():
     parser = argparse.ArgumentParser(description="낙산연수원 빈방 감시")
     parser.add_argument("--interval", type=int, default=30, help="확인 간격 (분, 기본 30)")
     parser.add_argument("--once", action="store_true", help="로그인 후 한 번만 확인")
+    parser.add_argument("--headless", action="store_true", help="Chrome 창을 표시하지 않고 확인")
+    parser.add_argument("--data-dir", type=Path, help="Chrome 프로필, 객실 상태, 텔레그램 설정을 저장할 폴더")
+    parser.add_argument("--url", default=os.environ.get("NAKROOM_RESERVATION_URL", URL), help="예약 페이지 HTTPS 주소")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--test-notification", action="store_true", help="알림만 시험")
     modes.add_argument("--setup-telegram", action="store_true", help="텔레그램 봇 연결")
@@ -156,11 +189,16 @@ def main():
     args = parser.parse_args()
     if args.interval < 1:
         parser.error("확인 간격은 1분 이상이어야 합니다.")
+    interval_seconds = args.interval * 60
+    data_dir = args.data_dir.expanduser().absolute() if args.data_dir else None
+    telegram_config = data_dir / "telegram.json" if data_dir else None
     try:
         if args.setup_telegram or args.setup_telegram_group or args.add_telegram_recipient:
-            telegram_alerts.setup(group=args.setup_telegram_group, add_recipient=args.add_telegram_recipient)
+            telegram_alerts.setup(
+                group=args.setup_telegram_group, add_recipient=args.add_telegram_recipient, config=telegram_config,
+            )
             return 0
-        telegram = telegram_alerts.load()
+        telegram = telegram_alerts.load(telegram_config)
     except telegram_alerts.TelegramError as error:
         print(error, file=sys.stderr)
         return 1
@@ -171,6 +209,13 @@ def main():
     if args.test_notification:
         return 0 if notify("낙산연수원 알림 시험", "이 메시지가 보이면 알림이 작동합니다.", telegram) else 1
 
+    try:
+        reservation = urlsplit(args.url)
+    except ValueError:
+        parser.error("예약 페이지 HTTPS 주소를 확인하세요.")
+    if reservation.scheme != "https" or not reservation.hostname or reservation.username is not None:
+        parser.error("예약 페이지 HTTPS 주소를 확인하세요.")
+
     from selenium import webdriver
     from selenium.common.exceptions import InvalidSessionIdException, NoSuchWindowException, WebDriverException
     from selenium.webdriver.support.ui import WebDriverWait
@@ -179,37 +224,63 @@ def main():
     options.add_experimental_option("prefs", {
         "credentials_enable_service": False, "profile.password_manager_enabled": False
     })
-    driver = webdriver.Chrome(options=options)
-    driver.set_page_load_timeout(45)
-    wait = WebDriverWait(driver, 20)
-    previous = {}
+    if args.headless:
+        options.add_argument("--headless")
+    state_path = data_dir / "availability.sqlite3" if data_dir else None
+    driver = None
     try:
+        if data_dir:
+            data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+            options.add_argument(f"--user-data-dir={data_dir / 'chrome'}")
+        driver = webdriver.Chrome(options=options)
+        driver.set_page_load_timeout(45)
+        wait = WebDriverWait(driver, 20)
+        previous = load_availability(state_path) if state_path else {}
+        login_alert_sent = False
         while True:
+            next_check_at = time.monotonic() + interval_seconds
             try:
-                driver.get(URL)
+                driver.get(args.url)
                 today = datetime.now(SEOUL).date()
                 try:
-                    current = scan(driver, wait, today)
+                    current, closed_dates = scan(driver, wait, today)
                 except LoginRequired:
-                    notify("낙산연수원 로그인 필요", "감시용 Chrome 창에서 직접 로그인해 주세요.", telegram)
-                    # Leave the login page alone while the user types.
-                    while urlsplit(driver.current_url).path != urlsplit(URL).path:
-                        time.sleep(2)
-                    continue
-
-                failed = set()
-                for key, message in changes(previous, current):
-                    if not notify("낙산연수원 빈방", message, telegram, f"\n예약 페이지 {URL}"):
-                        failed.add(key)
-                previous = {key: count for key, count in previous.items() if key[0] >= today}
-                previous.update((key, count) for key, count in current.items() if key not in failed)
-                print(
-                    f"{datetime.now(SEOUL):%m/%d %H:%M} 확인 완료 · "
-                    f"예약 가능 객실 유형 {sum(count > 0 for count in current.values())}건",
-                    flush=True,
-                )
-                if args.once:
-                    return 1 if failed else 0
+                    if args.headless:
+                        if not login_alert_sent:
+                            login_alert_sent = notify(
+                                "낙산연수원 로그인 필요",
+                                "서버 감시를 중지한 뒤 같은 Chrome 프로필로 직접 로그인해 주세요.",
+                                telegram,
+                            )
+                        if args.once:
+                            return 1
+                    else:
+                        notify("낙산연수원 로그인 필요", "감시용 Chrome 창에서 직접 로그인해 주세요.", telegram)
+                        # Leave the login page alone while the user types.
+                        while urlsplit(driver.current_url).path != reservation.path:
+                            time.sleep(2)
+                        continue
+                else:
+                    login_alert_sent = False
+                    failed = set()
+                    for key, message in changes(previous, current):
+                        if not notify("낙산연수원 빈방", message, telegram, f"\n예약 페이지 {args.url}"):
+                            failed.add(key)
+                    previous = {
+                        key: 0 if key[0] in closed_dates else count
+                        for key, count in previous.items()
+                        if key[0] >= today
+                    }
+                    previous.update((key, count) for key, count in current.items() if key not in failed)
+                    if state_path:
+                        save_availability(state_path, previous)
+                    print(
+                        f"{datetime.now(SEOUL):%m/%d %H:%M} 확인 완료 · "
+                        f"예약 가능 객실 유형 {sum(count > 0 for count in current.values())}건",
+                        flush=True,
+                    )
+                    if args.once:
+                        return 1 if failed else 0
             except (InvalidSessionIdException, NoSuchWindowException):
                 print("감시용 Chrome 창이 닫혀 감시를 종료합니다.", flush=True)
                 return 1
@@ -218,12 +289,22 @@ def main():
                 if args.once:
                     return 1
 
-            time.sleep(args.interval * 60)
+            time.sleep(max(0, next_check_at - time.monotonic()))
     except KeyboardInterrupt:
         print("\n감시를 종료합니다.")
         return 0
+    except (OSError, sqlite3.Error, ValueError) as error:
+        print(f"감시 데이터를 읽거나 저장하지 못했습니다 ({type(error).__name__}).", file=sys.stderr)
+        return 1
+    except WebDriverException as error:
+        print(f"감시용 Chrome을 시작하지 못했습니다 ({type(error).__name__}).", file=sys.stderr)
+        return 1
     finally:
-        driver.quit()
+        if driver is not None:
+            try:
+                driver.quit()
+            except WebDriverException as error:
+                print(f"감시용 Chrome 종료 실패 ({type(error).__name__}).", file=sys.stderr)
 
 
 if __name__ == "__main__":

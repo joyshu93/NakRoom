@@ -1,0 +1,21 @@
+name = "nakroom-monitor"
+main = "worker.mjs"
+compatibility_date = "2026-11-28"
+workers_dev = true
+preview_urls = false
+
+[vars]
+NAKROOM_VERCEL_ENDPOINT = "https://nakroom-seoul.vercel.app/api/check"
+
+[triggers]
+# Check the stored interval each minute. Only due slots start a Vercel scan.
+# Skip 02:00–05:59 KST, which is 17:00–20:59 UTC.
+crons = ["* 0-16,21-23 * * *"]
+
+[[durable_objects.bindings]]
+name = "NAKROOM"
+class_name = "NakRoomMonitor"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["NakRoomMonitor"]
