@@ -109,9 +109,7 @@ module.exports = async function handler(request, response) {
 
   const cpu = measureScanCpu();
   const outcome = await queryCalendar(input, state, key, maySignIn);
-  return response.status(outcome.status === "scan_failed" ? 502 : 200).json({
-    region, ...outcome, scanCpuMs: cpu(),
-  });
+  return response.json({ region, ...outcome, scanCpuMs: cpu() });
 };
 
 async function queryCalendar(input, state, key, maySignIn) {
@@ -124,7 +122,7 @@ async function queryCalendar(input, state, key, maySignIn) {
     browser = await puppeteer.launch({
       args: chromium.args, executablePath: await chromium.executablePath(), headless: "shell", timeout: 12000,
     });
-    const page = await browser.newPage();
+    let page = await browser.newPage();
     stage = "calendar_open";
     const script = await restoreSession(page, state);
     let shown = await showCalendar(page);
@@ -132,7 +130,7 @@ async function queryCalendar(input, state, key, maySignIn) {
     if (shown === "session_expired") {
       if (!maySignIn) return { status: "login_required", loginAttempted };
       stage = "login_open";
-      shown = await openLoginAfterExpiry(page);
+      ({ page, shown } = await openLoginAfterExpiry(browser, page));
     }
     if (shown === "login_required" && maySignIn) {
       stage = "login";

@@ -36,13 +36,17 @@ async function showCalendar(page) {
   return inspectPage(page);
 }
 
-async function openLoginAfterExpiry(page) {
+async function openLoginAfterExpiry(browser, expiredPage) {
+  // The auto-logout document and its expired cookies can interrupt a login in the same context.
+  const context = await browser.createBrowserContext();
+  const page = await context.newPage();
+  await expiredPage.close().catch(() => {});
   const response = await page.goto(loginUrl.href, navigation);
-  if (response?.status() !== 200) return "login_unavailable";
+  if (response?.status() !== 200) return { page, shown: "login_unavailable" };
   const landing = new URL(page.url());
   const shown = landing.origin === reservationUrl.origin && landing.pathname === mallHome
     ? await showCalendar(page) : await inspectPage(page);
-  return ["login_required", "calendar_visible"].includes(shown) ? shown : "login_unavailable";
+  return { page, shown: ["login_required", "calendar_visible"].includes(shown) ? shown : "login_unavailable" };
 }
 
 module.exports = { inspectPage, loginRequired, loginSelector, openLoginAfterExpiry, showCalendar };
