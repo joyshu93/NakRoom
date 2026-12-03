@@ -119,7 +119,7 @@ async function readCalendar(page, now, extra) {
       pendingDates.push(...added);
     }
   }
-  return { today, rooms, closedDates, pendingDates };
+  return { today, rooms, closedDates, pendingDates, defaultDates: [...months.values()].flat() };
 }
 
 module.exports = { daySelector, readCalendar, readMonth, reservationUrl, watchDates };

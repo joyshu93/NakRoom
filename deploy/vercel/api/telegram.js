@@ -1,15 +1,15 @@
 const { createHmac } = require("node:crypto");
 const { callTelegram, getBotToken, isOperator, matchesSecret } = require("../lib/telegram");
 
-function validUpdate(update, chatId, now) {
+function validUpdate(update, now) {
   const message = update?.message;
-  if (!/^[1-9]\d*$/.test(chatId ?? "") || message?.chat?.type !== "private" ||
-      String(message.chat.id) !== chatId || String(message.from?.id) !== chatId ||
+  if (message?.chat?.type !== "private" || !Number.isSafeInteger(message.chat.id) ||
+      message.chat.id <= 0 || message.from?.id !== message.chat.id ||
       message.from.is_bot !== false || !Number.isSafeInteger(update.update_id) ||
       message.date < now - 10 * 60 || !Number.isSafeInteger(message.date)) return false;
   if (typeof message.text !== "string" || message.text.length > 1500) return false;
-  return /^\/(interval|add|remove|status|help)(?:@\w+)?(?:\s|$)/.test(message.text) ||
-    /^\/start(?:@\w+)?$/.test(message.text);
+  return /^\/(interval|add|remove|status|help|invite|members|revoke)(?:@\w+)?(?:\s|$)/.test(message.text) ||
+    /^\/start(?:@\w+)?(?: invite_[a-f0-9]{32})?$/.test(message.text);
 }
 
 async function manageWebhook(request, response, secret) {
@@ -48,21 +48,32 @@ module.exports = async function handler(request, response) {
   if (request.method !== "POST" || !matchesSecret(request.headers["x-telegram-bot-api-secret-token"], secret)) {
     return response.status(404).end();
   }
-  const chatId = process.env.TELEGRAM_CHAT_ID?.trim();
+  const owner = process.env.TELEGRAM_CHAT_ID?.trim();
   const update = request.body;
-  if (!validUpdate(update, chatId, Math.floor(Date.now() / 1000))) return response.status(200).end();
+  if (!/^[1-9]\d{0,15}$/.test(owner ?? "") ||
+      !validUpdate(update, Math.floor(Date.now() / 1000))) return response.status(200).end();
+  const chatId = String(update.message.chat.id);
+  const isOwner = chatId === owner;
   try {
     const endpoint = new URL("/command", process.env.NAKROOM_WORKER_URL);
     if (endpoint.protocol !== "https:") return response.status(503).end();
     const result = await fetch(endpoint, {
       method: "POST", redirect: "error", signal: AbortSignal.timeout(8000),
       headers: { Authorization: "Bearer " + key, "Content-Type": "application/json" },
-      body: JSON.stringify({ updateId: update.update_id, text: update.message.text }),
+      body: JSON.stringify({ updateId: update.update_id, text: update.message.text, chatId, isOwner }),
     });
     if (!result.ok) return response.status(502).end();
-    const { reply } = await result.json();
+    const { reply, inviteCode } = await result.json();
     if (!reply) return response.status(200).end();
-    return response.json({ method: "sendMessage", chat_id: chatId, text: reply });
+    let text = reply;
+    if (inviteCode && isOwner) {
+      const { data } = await callTelegram(getBotToken(), "getMe", {});
+      const bot = data?.result?.username;
+      if (!data?.ok || !/^[A-Za-z0-9_]+$/.test(bot ?? "")) return response.status(502).end();
+      text += "\nhttps://t.me/" + bot + "?start=" + encodeURIComponent(inviteCode);
+    }
+    return response.json({ method: "sendMessage", chat_id: chatId, text,
+      link_preview_options: { is_disabled: true } });
   } catch {
     return response.status(502).end();
   }

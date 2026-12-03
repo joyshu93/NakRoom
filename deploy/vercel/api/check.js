@@ -103,9 +103,9 @@ async function signIn(page) {
   }
 }
 
-async function telegramRequest(method, text) {
+async function telegramRequest(method, text, recipient) {
   const token = getBotToken();
-  const chatId = process.env.TELEGRAM_CHAT_ID?.trim();
+  const chatId = recipient ?? process.env.TELEGRAM_CHAT_ID?.trim();
   if (!token || !chatId) return "telegram_not_configured";
   if (!/^\d+:[A-Za-z0-9_-]+$/.test(token)) return "telegram_token_format";
   if (!/^-?\d+$|^@[A-Za-z0-9_]+$/.test(chatId)) return "telegram_chat_id_format";
@@ -156,7 +156,13 @@ module.exports = async function handler(request, response) {
   if (request.method === "GET") return response.json({ region, credentialsReady, telegramReady });
   if (request.method !== "POST") return response.status(405).end();
   const input = request.body;
-  if (input?.action === "notify") return response.json({ status: await telegramRequest("sendMessage", input.text) });
+  if (input?.action === "notify") {
+    if (input.recipient !== undefined &&
+        (typeof input.recipient !== "string" || !/^[1-9]\d{0,15}$/.test(input.recipient))) {
+      return response.status(400).json({ status: "telegram_chat_id_format" });
+    }
+    return response.json({ status: await telegramRequest("sendMessage", input.text, input.recipient) });
+  }
   if (input?.action === "telegram-status") {
     const chat = await telegramRequest("getChat");
     if (typeof chat === "string") return response.json({ status: chat });
@@ -199,7 +205,7 @@ module.exports = async function handler(request, response) {
     stage = "calendar_read";
     const session = await captureSession(page, key);
     try {
-      const watchDates = Array.isArray(input.watchDates) ? input.watchDates.slice(0, 80) : [];
+      const watchDates = Array.isArray(input.watchDates) ? input.watchDates : [];
       const scan = await readCalendar(page, undefined, watchDates);
       const refreshed = await captureSession(page, key);
       return response.json({ region, status: "calendar_read", scan, session: refreshed, loginAttempted });

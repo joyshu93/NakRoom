@@ -4,7 +4,7 @@ const intervalDefault = 15;
 const cpuSecondsPerScan = 4.4;
 const freeCpuHours = 4;
 const dateLimit = 80;
-const isoDay = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Seoul", dateStyle: "short" });
+export const isoDay = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Seoul", dateStyle: "short" });
 
 export function shouldScan(scheduledTime, interval) {
   const seoul = new Date(scheduledTime + 9 * 60 * 60 * 1000);
@@ -32,18 +32,18 @@ function isDate(value) {
 }
 
 const examples = [
-  "/interval 15 — 감시 간격 변경",
   "/add 2027-01-04 2027-01-08 — 감시 날짜 추가",
   "/remove 2027-01-04 — 추가한 날짜 삭제",
   "/status — 현재 설정과 추가한 날짜 확인",
 ].join("\n");
 
-export function applyCommand(settings, text, now) {
+export function applyCommand(settings, text, now, isOwner = true) {
   const [name, ...args] = text.trim().split(/[\s,]+/);
   const command = name.split("@")[0];
   const { interval, dates } = settings;
   let reply;
   if (command === "/interval") {
+    if (!isOwner) return { reply: "공통 감시 간격은 관리자만 바꿀 수 있습니다.", settings };
     const next = Number(args[0]);
     if (args.length !== 1 || !/^\d{1,2}$/.test(args[0]) || next < 1 || next > 60) {
       reply = "간격은 1~60분의 정수로 입력해 주세요. 예: /interval 15";
@@ -75,7 +75,8 @@ export function applyCommand(settings, text, now) {
     } else {
       const removing = new Set(args);
       settings.dates = dates.filter(day => !removing.has(day));
-      reply = `추가 목록에서 ${dates.length - settings.dates.length}개를 삭제했습니다. 기본 금·토·일 감시는 계속됩니다.`;
+      reply = `추가 목록에서 ${dates.length - settings.dates.length}개를 삭제했습니다.`;
+      if (isOwner) reply += " 기본 금·토·일 감시는 계속됩니다.";
     }
   } else if (command === "/status") {
     reply = [
@@ -84,7 +85,9 @@ export function applyCommand(settings, text, now) {
       dates.length ? "추가한 날짜 " + dates.join(", ") : "추가한 날짜 없음",
     ].join("\n");
   } else if (command === "/help" || command === "/start") {
-    reply = examples;
+    reply = isOwner
+      ? examples + "\n/interval 15 — 공통 감시 간격 변경\n/invite — 1회용 초대 링크 발급\n/members — 등록 번호 확인\n/revoke 1 — 참여자 등록 해제"
+      : examples;
   } else {
     return null;
   }

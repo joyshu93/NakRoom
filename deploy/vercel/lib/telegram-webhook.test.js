@@ -3,7 +3,7 @@ const { createHmac } = require("node:crypto");
 const { test } = require("node:test");
 const handler = require("../api/telegram");
 
-test("accepts signed commands only from the configured private recipient", async (t) => {
+test("forwards only signed private commands and identifies the administrator", async (t) => {
   const original = process.env;
   process.env = {
     ...original, NAKROOM_CHECK_KEY: "test-key", TELEGRAM_CHAT_ID: "123",
@@ -13,8 +13,11 @@ test("accepts signed commands only from the configured private recipient", async
   const secret = createHmac("sha256", "test-key").update("nakroom-telegram-webhook").digest("hex");
   const forward = t.mock.method(globalThis, "fetch", async (url, request) => {
     assert.equal(url.href, "https://worker.example/command");
-    assert.deepEqual(JSON.parse(request.body), { updateId: 77, text: "/status" });
-    return Response.json({ reply: "감시 간격 15분" });
+    const command = JSON.parse(request.body);
+    assert.equal(command.updateId, 77);
+    assert.equal(command.text, "/status");
+    assert.equal(command.isOwner, command.chatId === "123");
+    return Response.json({ reply: command.isOwner ? "감시 간격 15분" : null });
   });
   async function invoke(signature, userId, chatType) {
     const response = {
@@ -38,11 +41,13 @@ test("accepts signed commands only from the configured private recipient", async
   }
 
   assert.equal((await invoke("wrong", 123, "private")).http, 404);
-  assert.equal((await invoke(secret, 999, "private")).body, undefined);
   assert.equal((await invoke(secret, 123, "group")).body, undefined);
   assert.equal(forward.mock.callCount(), 0);
+  assert.equal((await invoke(secret, 999, "private")).body, undefined);
+  assert.equal(forward.mock.callCount(), 1);
   assert.deepEqual((await invoke(secret, 123, "private")).body, {
     method: "sendMessage", chat_id: "123", text: "감시 간격 15분",
+    link_preview_options: { is_disabled: true },
   });
-  assert.equal(forward.mock.callCount(), 1);
+  assert.equal(forward.mock.callCount(), 2);
 });
