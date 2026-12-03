@@ -3,6 +3,8 @@ import { formatReport, queueReports } from "./availability.mjs";
 import { communityCommand, communityFor, ownerKey, recipients } from "./community.mjs";
 import { mainKeyboard } from "./menu.mjs";
 import { settingsFor, shouldScan } from "./settings.mjs";
+import { handleWebhook, manageWebhook, sendTelegram } from "./telegram.mjs";
+import { quotaWarning, recordCpu, usageSummary } from "./usage.mjs";
 
 const loginCooldown = 24 * 60 * 60 * 1000;
 const json = (data) => Response.json(data, { headers: { "Cache-Control": "no-store" } });
@@ -22,10 +24,14 @@ function authorized(request, env) {
 
 export default {
   async fetch(request, env) {
-    if (!authorized(request, env)) return new Response(null, { status: 404 });
     const path = new URL(request.url).pathname;
-    if (request.method === "POST" && path === "/command") {
-      return monitor(env).fetch("https://internal/command", { method: "POST", body: await request.text() });
+    if (path === "/telegram" && request.method === "POST") {
+      return handleWebhook(request, env, body =>
+        monitor(env).fetch("https://internal/command", { method: "POST", body: JSON.stringify(body) }));
+    }
+    if (!authorized(request, env)) return new Response(null, { status: 404 });
+    if (path === "/telegram" && ["GET", "PUT"].includes(request.method)) {
+      return manageWebhook(request, env);
     }
     if ((request.method === "POST" && path === "/run") ||
         (request.method === "GET" && path === "/status")) {
@@ -50,12 +56,14 @@ export class NakRoomMonitor extends DurableObject {
     if (path === "/status") {
       const state = await this.ctx.storage.get("monitor");
       const { settings, community } = await this.subscriptions();
+      const usage = usageSummary(state?.scanCpuHistory, Date.now());
       return json({ status: state?.status ?? "waiting", lastChecked: state?.lastChecked ?? null,
         availableEntries: state?.availableEntries ?? null, pendingMessages: state?.outbox.length ?? 0,
         interval: settings.interval, additionalDateCount: settings.dates.length,
         pendingDateCount: state?.pendingDateCount ?? 0, checking: Boolean(this.running),
         memberCount: community.members.length, lastSuccessfulCheck: state?.lastSuccessfulCheck ?? null,
-        lastOwnerAlert: state?.lastAlerts?.[ownerKey] ?? null });
+        lastOwnerAlert: state?.lastAlerts?.[ownerKey] ?? null, lastScanCpuMs: state?.lastScanCpuMs ?? null,
+        scanCpuSamples: usage.samples, measuredCpuHours: usage.measuredCpuHours });
     }
     const settings = settingsFor(await this.ctx.storage.get("settings"), Date.now());
     if (path === "/scheduled") {
@@ -79,7 +87,7 @@ export class NakRoomMonitor extends DurableObject {
 
   async vercel(body) {
     const response = await fetch(this.env.NAKROOM_VERCEL_ENDPOINT, {
-      method: "POST", redirect: "manual", signal: AbortSignal.timeout(body.action === "notify" ? 10000 : 65000),
+      method: "POST", redirect: "manual", signal: AbortSignal.timeout(65000),
       headers: {
         "Content-Type": "application/json", Authorization: "Bearer " + this.env.NAKROOM_CHECK_KEY,
       },
@@ -87,7 +95,13 @@ export class NakRoomMonitor extends DurableObject {
     });
     if (!response.ok) {
       const error = await response.json().catch(() => null);
-      if (error?.status === "scan_failed") return { status: "scan_failed", loginAttempted: error.loginAttempted };
+      if (error?.status === "scan_failed") {
+        return { status: "scan_failed", loginAttempted: error.loginAttempted, scanCpuMs: error.scanCpuMs };
+      }
+      if (response.status === 402 || /^(DEPLOYMENT_PAUSED|QUOTA_EXCEEDED|LIMIT_EXCEEDED)$/
+        .test(response.headers.get("x-vercel-error") ?? "")) {
+        return { status: "vercel_limited", loginAttempted: false };
+      }
       return { status: "vercel_unavailable" };
     }
     return response.json();
@@ -105,7 +119,7 @@ export class NakRoomMonitor extends DurableObject {
       const now = Date.now();
       const settings = settingsFor(await storage.get("settings"), now);
       const community = communityFor(await storage.get("community"));
-      const monitoring = input.text.trim() === "내 감시 날짜" || /^\/status(?:@\w+)?(?:\s|$)/.test(input.text)
+      const monitoring = input.isOwner || input.text.trim() === "내 감시 날짜" || /^\/status(?:@\w+)?(?:\s|$)/.test(input.text)
         ? await storage.get("monitor") : null;
       const key = menuKey(input.isOwner ? undefined : input.chatId);
       const command = communityCommand(settings, community, input, now, monitoring, await storage.get(key));
@@ -130,7 +144,7 @@ export class NakRoomMonitor extends DurableObject {
     const { settings, community } = await this.subscriptions(now);
     const watchDates = [...new Set([...settings.dates, ...community.members.flatMap(member => member.dates)])];
     const state = await this.ctx.storage.get("monitor") ?? {
-      outbox: [], session: null, nextLogin: 0, loginNotice: false,
+      outbox: [], session: null, nextLogin: 0,
     };
     state.lastChecked = new Date(now).toISOString();
 
@@ -149,9 +163,10 @@ export class NakRoomMonitor extends DurableObject {
     }
 
     state.status = result.status;
+    state.lastScanCpuMs = Number.isFinite(result.scanCpuMs) ? result.scanCpuMs : null;
+    state.scanCpuHistory = recordCpu(state.scanCpuHistory, now, state.lastScanCpuMs);
     if (result.session && ["calendar_read", "calendar_incomplete"].includes(result.status)) {
       state.nextLogin = 0;
-      state.loginNotice = false;
       state.session = result.session;
     } else if (allowLogin && result.status !== "vercel_unavailable" && !result.loginAttempted) {
       state.nextLogin = 0;
@@ -161,23 +176,47 @@ export class NakRoomMonitor extends DurableObject {
       state.lastSuccessfulCheck = state.lastChecked;
       state.defaultDates = result.scan.defaultDates;
       state.availableEntries = result.scan.rooms.filter(room => room.count > 0).length;
-      state.pendingDateCount = result.scan.pendingDates?.length ?? 0;
+      state.pendingDates = result.scan.pendingDates ?? [];
+      state.pendingDateCount = state.pendingDates.length;
       queueReports(state, result.scan, recipients(current.settings, current.community, state.defaultDates), watchDates);
     } else if (result.status === "calendar_read") {
       state.status = "calendar_incomplete";
     } else {
       if (["login_failed", "login_required"].includes(result.status)) {
         state.session = null;
-        if (!state.loginNotice) {
-          state.loginNotice = true;
-          state.outbox.push({ type: "login", text: "이지웰 로그인 필요 · 조회 실패" });
-        }
       }
     }
+    this.queueNotices(state, current.settings, now);
     await this.ctx.storage.put("monitor", state);
     if (state.outbox.length) await this.flushAlerts(state);
     return { status: state.status, availableEntries: state.availableEntries ?? null,
       pendingMessages: state.outbox.length };
+  }
+
+  queueNotices(state, settings, now) {
+    if (state.status === "calendar_read") {
+      state.failedChecks = 0;
+      state.outageNotified = false;
+      state.outbox = state.outbox.filter(entry => entry.kind !== "outage" && entry.type !== "login");
+    } else {
+      state.failedChecks = (state.failedChecks ?? 0) + 1;
+      const notices = {
+        login_failed: "이지웰 로그인 필요 · 조회 중단",
+        login_required: "이지웰 로그인 필요 · 조회 중단",
+        credentials_needed: "이지웰 로그인 설정 필요 · 조회 중단",
+        vercel_limited: "Vercel 실행 제한 · 조회 중단",
+      };
+      const message = notices[state.status] ?? (state.failedChecks >= 2 ? "예약 달력 조회 연속 실패 · 관리자 확인 필요" : null);
+      if (message && !state.outageNotified) {
+        state.outageNotified = true;
+        state.outbox.unshift({ type: "notice", kind: "outage", text: message });
+      }
+    }
+    const warning = quotaWarning(usageSummary(state.scanCpuHistory, now), settings.interval, now, state.lastQuotaWarning);
+    if (warning) {
+      state.lastQuotaWarning = now;
+      state.outbox.unshift({ type: "notice", kind: "quota", text: warning });
+    }
   }
 
   async flushAlerts(state) {
@@ -185,7 +224,7 @@ export class NakRoomMonitor extends DurableObject {
     const lastAlerts = state.lastAlerts ?? {};
     let sends = 0;
     for (const queued of state.outbox) {
-      if (queued.type !== "report" && queued.type !== "login") continue;
+      if (!["report", "login", "notice"].includes(queued.type)) continue;
       if (queued.type === "report" && state.status !== "calendar_read") {
         remaining.push(queued);
         continue;
@@ -194,7 +233,7 @@ export class NakRoomMonitor extends DurableObject {
       const latest = await this.subscriptions();
       const viewer = recipients(latest.settings, latest.community, state.defaultDates).find(entry => entry.key === key);
       if (!viewer) continue;
-      const messages = queued.type === "report" ? formatReport(queued, viewer.dates) : ["이지웰 로그인 필요 · 조회 실패"];
+      const messages = queued.type === "report" ? formatReport(queued, viewer.dates) : [queued.text];
       if (!messages.length) continue;
       const menu = await this.ctx.storage.get(menuKey(viewer.chatId));
       const keyboard = menu ? undefined : mainKeyboard(key === ownerKey);
@@ -205,8 +244,8 @@ export class NakRoomMonitor extends DurableObject {
           break;
         }
         sends++;
-        const sent = await this.vercel({ action: "notify", recipient: viewer.chatId, text, keyboard }).catch(() => null);
-        if (sent?.status !== "sent") {
+        const sent = await sendTelegram(this.env, viewer.chatId, text, keyboard);
+        if (!sent) {
           delivered = false;
           break;
         }

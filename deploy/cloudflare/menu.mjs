@@ -99,5 +99,5 @@ export function planMenu(text, current, dates, members, isOwner, now) {
     return { reply: "아래 메뉴에서 선택", menu: null };
   }
   const [year, month] = menu.month.split("-");
-  return { reply: `${year}년 ${Number(month)}월 · 날짜 선택\n여러 날짜는 차례로 누르거나 한 줄로 입력.\n예: 2027-01-04 2027-01-08`, menu };
+  return { reply: `${year}년 ${Number(month)}월 · 날짜 선택\n여러 날짜는 차례로 선택 · 미오픈 날짜는 공개 후 조회`, menu };
 }

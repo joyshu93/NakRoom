@@ -6,6 +6,7 @@ preview_urls = false
 
 [vars]
 NAKROOM_VERCEL_ENDPOINT = "https://nakroom-seoul.vercel.app/api/check"
+NAKROOM_TELEGRAM_WEBHOOK = "https://nakroom-monitor.positionguard-joyshu.workers.dev/telegram"
 
 [triggers]
 # Check the stored interval each minute. Only due slots start a Vercel scan.

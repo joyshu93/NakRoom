@@ -1,9 +1,7 @@
+import { activeMinutes, estimatedCpuHours, freeCpuHours } from "./usage.mjs";
+
 const startMinute = 6 * 60;
-const activeMinutes = 20 * 60;
 const intervalDefault = 15;
-const cpuSecondsPerScan = 4.4;
-const cpuSecondsPerAlert = 0.1;
-const freeCpuHours = 4;
 const dateLimit = 80;
 export const isoDay = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Seoul", dateStyle: "short" });
 
@@ -12,11 +10,6 @@ export function shouldScan(scheduledTime, interval) {
   const minute = seoul.getUTCHours() * 60 + seoul.getUTCMinutes();
   const sinceStart = (minute - startMinute + 1440) % 1440;
   return sinceStart < activeMinutes && sinceStart % interval === 0;
-}
-
-export function estimatedCpuHours(interval, alertRecipients = 1) {
-  const perScan = cpuSecondsPerScan + alertRecipients * cpuSecondsPerAlert;
-  return Math.ceil(activeMinutes / interval) * 30 * perScan / 3600;
 }
 
 export function settingsFor(stored, now) {
@@ -33,7 +26,7 @@ function isDate(value) {
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 }
 
-export function applyCommand(settings, text, now, isOwner = true, alertRecipients = 1) {
+export function applyCommand(settings, text, now, isOwner = true, secondsPerScan) {
   const [name, ...args] = text.trim().split(/[\s,]+/);
   const command = name.split("@")[0];
   const { interval, dates } = settings;
@@ -44,7 +37,7 @@ export function applyCommand(settings, text, now, isOwner = true, alertRecipient
     if (args.length !== 1 || !/^\d{1,2}$/.test(args[0]) || next < 1 || next > 60) {
       reply = "간격은 1~60분 사이 정수로 입력";
     } else {
-      const cpu = estimatedCpuHours(next, alertRecipients);
+      const cpu = estimatedCpuHours(next, secondsPerScan);
       const estimate = `30일 예상 CPU ${cpu.toFixed(2)}시간 · 무료 한도 ${freeCpuHours}시간`;
       if (cpu >= freeCpuHours) {
         reply = `${next}분 · 무료 한도 초과 예상\n${estimate}\n현재 ${interval}분 유지`;
@@ -80,9 +73,9 @@ export function applyCommand(settings, text, now, isOwner = true, alertRecipient
   } else if (command === "/status") {
     reply = [
       `감시 간격 ${interval}분 · 한국 시간 06:00부터 다음 날 02:00 전까지`,
-      `30일 예상 CPU ${estimatedCpuHours(interval, alertRecipients).toFixed(2)}시간 · 무료 한도 ${freeCpuHours}시간`,
       "공통 감시 · 기본 금·토",
-      dates.length ? "추가한 날짜 " + dates.join(", ") : "추가한 날짜 없음",
+      dates.length ? "내가 추가한 날짜 · " + dates.join(", ") : "내가 추가한 날짜 없음",
+      ...(isOwner ? [`30일 예상 CPU ${estimatedCpuHours(interval, secondsPerScan).toFixed(2)}시간 · 무료 한도 ${freeCpuHours}시간`] : []),
     ].join("\n");
   } else {
     return null;

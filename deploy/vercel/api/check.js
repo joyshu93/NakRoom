@@ -1,7 +1,7 @@
-const { createCipheriv, createDecipheriv, randomBytes } = require("node:crypto");
+const { createCipheriv, createDecipheriv, randomBytes, timingSafeEqual } = require("node:crypto");
 const { classifyLoginText, findVisibleLoginControls, readLoginMessage } = require("../lib/login-diagnostic");
 const { daySelector, readCalendar, reservationUrl } = require("../lib/calendar");
-const { callTelegram, getBotToken, isOperator, replyKeyboard } = require("../lib/telegram");
+const { measureScanCpu } = require("../lib/scan-cpu");
 
 const loginSelector = 'input[type="password"]';
 const envelopeLifetime = 24 * 60 * 60 * 1000;
@@ -103,48 +103,13 @@ async function signIn(page) {
   }
 }
 
-async function telegramRequest(method, text, recipient, keyboard) {
-  const token = getBotToken();
-  const chatId = recipient ?? process.env.TELEGRAM_CHAT_ID?.trim();
-  if (!token || !chatId) return "telegram_not_configured";
-  if (!/^\d+:[A-Za-z0-9_-]+$/.test(token)) return "telegram_token_format";
-  if (!/^-?\d+$|^@[A-Za-z0-9_]+$/.test(chatId)) return "telegram_chat_id_format";
-  const body = method === "getMe" ? {} : { chat_id: chatId };
-  if (method === "sendMessage") {
-    if (typeof text !== "string" || !text.length || text.length > 3900) return "invalid_notification";
-    Object.assign(body, { text, link_preview_options: { is_disabled: true }, reply_markup: replyKeyboard(keyboard) });
-  }
-  try {
-    const { status, data } = await callTelegram(token, method, body);
-    if (data?.ok === true) {
-      if (method === "getMe") return {
-        username: /^[A-Za-z0-9_]+$/.test(data.result?.username ?? "") ? data.result.username : null,
-        recipientIsThisBot: String(data.result?.id) === chatId,
-      };
-      if (method === "getChat") {
-        const chatType = data.result?.type;
-        return {
-          status: "telegram_chat_accessible",
-          chatType: ["private", "group", "supergroup", "channel"].includes(chatType) ? chatType : null,
-        };
-      }
-      return "sent";
-    }
-    if ([401, 404].includes(status) && data?.ok === false) return "telegram_token_rejected";
-    if (/chat not found/i.test(data?.description ?? "")) return "telegram_chat_not_found";
-    if (status === 403 && data?.ok === false) {
-      const reason = data.description ?? "";
-      if (/can.t send messages to bots/i.test(reason)) return "telegram_recipient_is_bot";
-      if (/can.t initiate conversation/i.test(reason)) return "telegram_chat_needs_start";
-      if (/blocked by the user/i.test(reason)) return "telegram_bot_blocked";
-      if (/kicked|not a member|not enough rights/i.test(reason)) return "telegram_chat_needs_permission";
-      return "telegram_chat_forbidden";
-    }
-    if (status === 429) return "telegram_rate_limited";
-    return "telegram_failed";
-  } catch {
-    return "telegram_unreachable";
-  }
+function isOperator(request) {
+  const key = process.env.NAKROOM_CHECK_KEY;
+  const provided = request.headers.authorization;
+  if (!key || typeof provided !== "string") return false;
+  const actual = Buffer.from(provided);
+  const expected = Buffer.from("Bearer " + key);
+  return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
 
 module.exports = async function handler(request, response) {
@@ -152,23 +117,9 @@ module.exports = async function handler(request, response) {
   if (!isOperator(request)) return response.status(404).end();
   const region = process.env.VERCEL_REGION;
   const credentialsReady = Boolean(process.env.EZWEL_LOGIN_ID && process.env.EZWEL_PASSWORD);
-  const telegramReady = Boolean(process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHAT_ID);
-  if (request.method === "GET") return response.json({ region, credentialsReady, telegramReady });
+  if (request.method === "GET") return response.json({ region, credentialsReady });
   if (request.method !== "POST") return response.status(405).end();
   const input = request.body;
-  if (input?.action === "notify") {
-    if (input.recipient !== undefined &&
-        (typeof input.recipient !== "string" || !/^[1-9]\d{0,15}$/.test(input.recipient))) {
-      return response.status(400).json({ status: "telegram_chat_id_format" });
-    }
-    return response.json({ status: await telegramRequest("sendMessage", input.text, input.recipient, input.keyboard) });
-  }
-  if (input?.action === "telegram-status") {
-    const chat = await telegramRequest("getChat");
-    if (typeof chat === "string") return response.json({ status: chat });
-    const bot = await telegramRequest("getMe");
-    return response.json({ ...chat, ...(typeof bot === "object" ? bot : {}) });
-  }
   if (input?.action !== "scan") return response.status(400).end();
 
   const key = Buffer.from(process.env.NAKROOM_SESSION_KEY ?? "", "hex");
@@ -179,6 +130,14 @@ module.exports = async function handler(request, response) {
     return response.json({ region, status: credentialsReady ? "login_required" : "credentials_needed" });
   }
 
+  const cpu = measureScanCpu();
+  const outcome = await queryCalendar(input, state, key, maySignIn);
+  return response.status(outcome.status === "scan_failed" ? 502 : 200).json({
+    region, ...outcome, scanCpuMs: cpu(),
+  });
+};
+
+async function queryCalendar(input, state, key, maySignIn) {
   let browser;
   let loginAttempted = false;
   let stage = "browser_start";
@@ -197,9 +156,9 @@ module.exports = async function handler(request, response) {
       stage = "login";
       loginAttempted = true;
       const reason = await signIn(page);
-      if (reason) return response.json({ region, status: "login_failed", reason, loginAttempted });
+      if (reason) return { status: "login_failed", reason, loginAttempted };
     } else if (shown !== "calendar_visible") {
-      return response.json({ region, status: shown });
+      return { status: shown, loginAttempted };
     }
 
     stage = "calendar_read";
@@ -208,13 +167,13 @@ module.exports = async function handler(request, response) {
       const watchDates = Array.isArray(input.watchDates) ? input.watchDates : [];
       const scan = await readCalendar(page, undefined, watchDates);
       const refreshed = await captureSession(page, key);
-      return response.json({ region, status: "calendar_read", scan, session: refreshed, loginAttempted });
+      return { status: "calendar_read", scan, session: refreshed, loginAttempted };
     } catch {
-      return response.json({ region, status: "calendar_incomplete", session, loginAttempted });
+      return { status: "calendar_incomplete", session, loginAttempted };
     }
   } catch {
-    return response.status(502).json({ region, status: "scan_failed", stage, loginAttempted });
+    return { status: "scan_failed", stage, loginAttempted };
   } finally {
     if (browser) await browser.close().catch(() => {});
   }
-};
+}

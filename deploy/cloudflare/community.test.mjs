@@ -58,7 +58,8 @@ test("a shared scan reports Friday and Saturday to everyone and keeps extra date
   const existing = { date: "2026-12-04", room: "일반실", count: 2 };
   const state = { outbox: [] };
   send(first, "/start " + invite());
-  assert.match(send(first, "/status").reply, /3.07시간/);
+  assert.match(send(owner, "/status").reply, /3.53시간/);
+  assert.doesNotMatch(send(first, "/status").reply, /예상 CPU/);
   send(second, "/start " + invite());
   send(second, "/add 2026-12-07");
   const watchers = recipients(settings, community, [existing.date]);
@@ -86,6 +87,11 @@ test("new Telegram members see a Korean menu and can add dates by button", () =>
   assert.match(click("12/07", calendar.menu).reply, /추가 완료/);
   assert.match(click("내 감시 날짜").reply, /2026-12-07/);
   assert.deepEqual(settings.dates, ["2026-12-09"]);
+  click("/add 2027-02-02 2026-12-08");
+  const monitored = { pendingDates: ["2026-12-08", "2026-12-09"] };
+  const status = communityCommand(settings, community, { ...first, text: "내 감시 날짜" }, now, monitored);
+  assert.match(status.reply, /조회 대기 · 2026-12-08, 2027-02-02/);
+  assert.doesNotMatch(status.reply, /2026-12-09/);
   const remove = click("날짜 삭제");
   assert.ok(remove.keyboard.flat().includes("2026-12-07"));
   assert.match(click("2026-12-07", remove.menu).reply, /삭제 완료/);

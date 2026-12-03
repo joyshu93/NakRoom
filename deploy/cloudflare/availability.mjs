@@ -5,7 +5,7 @@ export function queueReports(state, scan, subscribers, watchDates) {
     (waiting.get(a.key) ?? Number.MAX_SAFE_INTEGER) - (waiting.get(b.key) ?? Number.MAX_SAFE_INTEGER));
   const queried = new Set([...scan.defaultDates, ...watchDates]);
   const pending = new Set(scan.pendingDates);
-  state.outbox = state.outbox.filter(entry => entry.type === "login");
+  state.outbox = state.outbox.filter(entry => entry.type === "login" || entry.type === "notice");
   for (const { key, dates } of ordered) {
     if (!dates.size) continue;
     state.outbox.push({

@@ -35,7 +35,7 @@ test("rejects intervals above the free estimate without replacing saved settings
   assert.match(changed.reply, /매시 00분/);
   const refused = applyCommand(changed.settings, "/interval 5", now);
   assert.equal(refused.settings.interval, 30);
-  assert.match(refused.reply, /9.00시간.*4시간/);
+  assert.match(refused.reply, /10.60시간.*4시간/);
 });
 
 test("adds multiple dates, rejects invalid dates, and removes only requested additions", () => {

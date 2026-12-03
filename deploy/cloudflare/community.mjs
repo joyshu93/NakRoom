@@ -1,6 +1,6 @@
 import { applyCommand, isoDay, settingsFor } from "./settings.mjs";
-
 import { mainKeyboard, menuGuide, menuKeyboard, planMenu } from "./menu.mjs";
+import { usageSummary } from "./usage.mjs";
 
 export const ownerKey = "owner";
 const inviteLifetime = 24 * 60 * 60 * 1000;
@@ -76,13 +76,18 @@ function manageCommand(settings, community, current, { isOwner }, text, now, mon
     return { reply: `참여자 ${number}번 · 등록 해제 완료` };
   }
 
-  const activeRecipients = 1 + community.members.length;
-  const result = applyCommand(current, text, now, isOwner, activeRecipients);
+  const usage = usageSummary(monitoring?.scanCpuHistory, now);
+  const result = applyCommand(current, text, now, isOwner, usage.secondsPerScan);
   if (!result) return null;
   if (!isOwner) member.dates = result.settings.dates;
 
   let { reply } = result;
   if (command === "/status") {
+    const [year, month] = isoDay.format(new Date(now)).split("-").map(Number);
+    const nextMonth = new Date(Date.UTC(year, month, 1)).toISOString().slice(0, 7);
+    const pending = new Set(monitoring?.pendingDates);
+    const waiting = current.dates.filter(date => pending.has(date) || date.slice(0, 7) > nextMonth);
+    if (waiting.length) reply += "\n조회 대기 · " + waiting.join(", ");
     const lastCheck = monitoring?.lastSuccessfulCheck ??
       (monitoring?.status === "calendar_read" ? monitoring.lastChecked : null);
     const lastAlert = monitoring?.lastAlerts?.[isOwner ? ownerKey : "member-" + member.number];

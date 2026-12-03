@@ -46,21 +46,21 @@ python3 -m venv .venv
 
 ## PC를 끄고 클라우드에서 감시
 
-Cloudflare Workers는 기본 15분 간격으로 매시 00·15·30·45분에 서울 Vercel 함수에 조회를 요청합니다. 한국 시간 06:00부터 다음 날 02:00 직전까지 조회합니다. Vercel의 브라우저가 이지웰에 접속해 예약 달력을 읽습니다. 정상 조회마다 날짜별 객실과 잔여 수량을 보내며, 빈방이 없으면 한 줄로 알립니다. 전송 실패 시 다음 정상 조회의 잔여 수량을 보냅니다.
+Cloudflare Workers는 기본 15분 간격으로 매시 00·15·30·45분에 서울 Vercel 함수에 조회를 요청합니다. 한국 시간 06:00부터 다음 날 02:00 직전까지 조회합니다. Vercel의 브라우저가 이지웰 예약 달력을 읽고, Cloudflare가 텔레그램 메뉴와 알림을 처리합니다. 정상 조회마다 날짜별 객실과 잔여 수량을 보내며, 빈방이 없으면 한 줄로 알립니다. 전송 실패 시 다음 정상 조회의 잔여 수량을 보냅니다.
 
-운영에 필요한 Vercel 프로젝트는 `deploy/vercel`, Worker는 `deploy/cloudflare`에 있습니다. Vercel Production에 `EZWEL_LOGIN_ID`, `EZWEL_PASSWORD`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `NAKROOM_SESSION_KEY`(32바이트 키의 16진수 값), `NAKROOM_CHECK_KEY`를 Secret으로 저장한 뒤 배포합니다. Worker에도 같은 `NAKROOM_CHECK_KEY`를 Secret으로 저장합니다. Vercel 프로젝트가 다르면 Worker의 `NAKROOM_VERCEL_ENDPOINT`를 해당 함수 주소로 설정합니다.
+운영에 필요한 Vercel 프로젝트는 `deploy/vercel`, Worker는 `deploy/cloudflare`에 있습니다. Vercel Production에 `EZWEL_LOGIN_ID`, `EZWEL_PASSWORD`, `NAKROOM_SESSION_KEY`(32바이트 키의 16진수 값), `NAKROOM_CHECK_KEY`를 Secret으로 저장한 뒤 배포합니다. Worker에는 같은 `NAKROOM_CHECK_KEY`와 `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`를 Secret으로 저장합니다. `TELEGRAM_CHAT_ID`의 개인 채팅이 관리자입니다. Worker의 `NAKROOM_VERCEL_ENDPOINT`에 서울 조회 함수 주소를, `NAKROOM_TELEGRAM_WEBHOOK`에 Worker의 `/telegram` 주소를 설정합니다.
 
 세션이 만료되면 정상 로그인 화면에서 다시 로그인합니다. 사이트가 로그인을 받지 않으면 계정에 연속 요청을 보내지 않도록 다음 자동 로그인 시도까지 24시간 기다립니다. 새벽 02:00부터 06:00 전까지 열렸다가 다시 마감된 객실은 놓칠 수 있습니다.
 
 봇을 처음 시작하면 1:1 채팅에 한글 메뉴와 사용법이 표시됩니다. 등록된 모든 사용자는 기본 금·토와 직접 추가한 날짜의 알림을 받습니다. 관리자의 2026년 12월 31일 감시는 기존대로 적용됩니다. Cloudflare는 모든 날짜를 합쳐 한 번의 달력 조회로 확인합니다.
 
-- **내 감시 날짜**에서 현재 간격, 본인의 날짜, 최근 정상 조회와 알림 시각을 확인합니다.
+- **내 감시 날짜**에서 현재 간격, 본인의 날짜, 최근 정상 조회와 알림 시각을 확인합니다. 최근 조회 때 미오픈이었거나 조회 범위 밖인 추가 날짜는 `조회 대기`로 표시합니다.
 - **날짜 추가**에서 여러 날짜를 차례로 누릅니다. `2027-01-04 2027-01-08`처럼 여러 날짜를 한 줄로 입력할 수도 있습니다. 이번 달과 다음 달을 조회하며 이후 날짜는 범위에 들어오면 자동으로 감시합니다.
 - **날짜 삭제**에서 본인의 추가 날짜를 삭제합니다. 공통 금·토 감시는 유지됩니다. 일요일은 직접 추가한 경우에 조회합니다.
 - **공동작업자**에서 24시간짜리 일회용 초대 링크를 발급하거나 등록 목록과 해제 기능을 사용합니다. 공동작업자가 링크를 열어 시작하면 등록됩니다.
-- **감시 간격**은 관리자 메뉴입니다. 60의 약수는 매시 00분에 맞추고, 그 외 간격은 오전 6시부터 같은 간격으로 조회합니다. 예상 CPU에 조회당 4.4초와 수신자당 알림 전송 0.1초를 반영합니다. 30일 예상치가 무료 한도 4시간 이상이면 현재 간격을 유지합니다.
+- **감시 간격**은 관리자 메뉴입니다. 60의 약수는 매시 00분에 맞추고, 그 외 간격은 오전 6시부터 같은 간격으로 조회합니다. NakRoom 달력 조회의 CPU 기록으로 30일 사용량을 예상합니다. 4시간 이상으로 예상되면 현재 간격을 유지합니다. Vercel 계정의 다른 프로젝트 사용량은 Vercel 사용량 화면에서 함께 집계됩니다.
 
-명령을 연결하려면 Vercel Production에 Worker 주소를 `NAKROOM_WORKER_URL`로 설정합니다. `TELEGRAM_CHAT_ID`에 등록한 개인 채팅이 관리자입니다. 배포 후 Vercel의 `/api/telegram`에 기존 `NAKROOM_CHECK_KEY`를 Bearer 인증으로 사용해 `PUT`을 보내 Telegram 웹훅을 연결합니다. Worker Cron Trigger는 매분 설정을 읽고, 실제 조회 시간이 된 경우에만 Vercel을 호출합니다.
+배포 후 Worker의 `/telegram`에 `NAKROOM_CHECK_KEY`를 Bearer 인증으로 사용해 `PUT`을 보내면 Telegram 웹훅이 연결됩니다. Worker Cron Trigger는 실제 조회 시간이 된 경우에만 Vercel을 호출합니다. 조회가 중단되거나 NakRoom의 CPU 사용량이 무료 한도에 가까워지면 관리자에게 텔레그램으로 알립니다.
 
 ## Linux 서버에서 자동 감시
 
