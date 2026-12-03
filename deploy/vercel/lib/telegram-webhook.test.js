@@ -15,9 +15,9 @@ test("forwards only signed private commands and identifies the administrator", a
     assert.equal(url.href, "https://worker.example/command");
     const command = JSON.parse(request.body);
     assert.equal(command.updateId, 77);
-    assert.equal(command.text, "/status");
+    assert.equal(command.text, "내 감시 날짜");
     assert.equal(command.isOwner, command.chatId === "123");
-    return Response.json({ reply: command.isOwner ? "감시 간격 15분" : null });
+    return Response.json({ reply: command.isOwner ? "감시 간격 15분" : null, keyboard: [["내 감시 날짜"]] });
   });
   async function invoke(signature, userId, chatType) {
     const response = {
@@ -33,7 +33,7 @@ test("forwards only signed private commands and identifies the administrator", a
         update_id: 77,
         message: {
           chat: { id: userId, type: chatType }, from: { id: userId, is_bot: false },
-          date: Math.floor(Date.now() / 1000), text: "/status",
+          date: Math.floor(Date.now() / 1000), text: "내 감시 날짜",
         },
       },
     }, response);
@@ -48,6 +48,7 @@ test("forwards only signed private commands and identifies the administrator", a
   assert.deepEqual((await invoke(secret, 123, "private")).body, {
     method: "sendMessage", chat_id: "123", text: "감시 간격 15분",
     link_preview_options: { is_disabled: true },
+    reply_markup: { keyboard: [["내 감시 날짜"]], resize_keyboard: true, is_persistent: true },
   });
   assert.equal(forward.mock.callCount(), 2);
 });

@@ -1,4 +1,6 @@
-import { applyCommand, settingsFor } from "./settings.mjs";
+import { applyCommand, isoDay, settingsFor } from "./settings.mjs";
+
+import { mainKeyboard, menuGuide, menuKeyboard, planMenu } from "./menu.mjs";
 
 export const ownerKey = "owner";
 const inviteLifetime = 24 * 60 * 60 * 1000;
@@ -19,51 +21,67 @@ export function recipients(settings, community, defaultDates = []) {
   ];
 }
 
-export function communityCommand(settings, community, input, now, monitoring) {
-  const [raw, ...args] = input.text.trim().split(/\s+/);
-  const command = raw.split("@")[0];
-  const member = community.members.find(entry => entry.chatId === input.chatId);
+export function communityCommand(settings, community, input, now, monitoring, activeMenu) {
+  const { isOwner, chatId } = input;
+  const member = community.members.find(entry => entry.chatId === chatId);
 
-  if (!input.isOwner && !member) {
+  if (!isOwner && !member) {
+    const [name, code, ...extra] = input.text.trim().split(/\s+/);
     const invite = community.invite;
-    if (command !== "/start" || args.length !== 1 ||
-        !invite || invite.expiresAt <= now || args[0] !== invite.code) return null;
+    if (name.split("@")[0] !== "/start" || extra.length ||
+        !invite || invite.expiresAt <= now || code !== invite.code) return null;
     const number = community.nextNumber++;
-    community.members.push({ number, chatId: input.chatId, dates: [] });
+    community.members.push({ number, chatId, dates: [] });
     community.invite = null;
-    return { reply: `NakRoom 참여자 ${number}번으로 등록됐습니다.\n/add 2027-01-04 2027-01-08처럼 원하는 날짜를 등록하세요. /help에서 명령을 확인할 수 있습니다.` };
+    return { reply: `참여자 ${number}번 · 등록 완료\n\n` + menuGuide(false),
+      menu: null, keyboard: mainKeyboard(false) };
   }
 
-  if (input.isOwner && command === "/invite") {
+  const current = isOwner ? settings : { ...settingsFor(member, now), interval: settings.interval };
+  const { reply, command, menu } = planMenu(input.text, activeMenu, current.dates,
+    community.members, isOwner, now);
+  const result = reply ? { reply } : manageCommand(settings, community, current, input, command, now, monitoring, member);
+  if (!result) return null;
+  const nextMenu = menu?.mode === "remove" && !current.dates.length ? null : menu;
+  const keyboard = menuKeyboard(nextMenu, isoDay.format(new Date(now)), current.dates, community.members, isOwner);
+  return { ...result, menu: nextMenu, keyboard };
+}
+
+function manageCommand(settings, community, current, { isOwner }, text, now, monitoring, member) {
+  const [raw, ...args] = text.trim().split(/\s+/);
+  const command = raw.split("@")[0];
+  if (["/start", "/help"].includes(command)) return { reply: menuGuide(isOwner) };
+  if (isOwner && command === "/invite") {
     const code = "invite_" + crypto.randomUUID().replaceAll("-", "");
     community.invite = { code, expiresAt: now + inviteLifetime };
-    return { reply: "공동작업자 한 명에게 아래 링크를 보내세요. 24시간 동안 한 번 사용할 수 있습니다. 새 링크를 발급하면 이전 미사용 링크는 만료됩니다.", inviteCode: code };
+    return { reply: "초대 링크 발급 완료 · 1회용 · 24시간 유효\n새 링크 발급 시 이전 미사용 링크 만료",
+      inviteCode: code };
   }
-  if (input.isOwner && command === "/members") {
-    if (!community.members.length) return { reply: "등록된 공동작업자가 없습니다." };
-    return { reply: ["등록된 공동작업자", ...community.members.map(entry =>
+  if (isOwner && command === "/members") {
+    if (!community.members.length) return { reply: "등록된 공동작업자 없음" };
+    return { reply: ["공동작업자", ...community.members.map(entry =>
       `${entry.number}번 · 감시 날짜 ${settingsFor(entry, now).dates.length}개`)].join("\n") };
   }
-  if (input.isOwner && command === "/revoke") {
+  if (isOwner && command === "/revoke") {
     const number = Number(args[0]);
     const index = community.members.findIndex(entry => entry.number === number);
     if (args.length !== 1 || !/^\d+$/.test(args[0]) || index === -1) {
-      return { reply: "/members에서 참여자 번호를 확인하세요. 예: /revoke 1" };
+      return { reply: "등록 번호 확인 필요 · 공동작업자 → 등록 목록" };
     }
     community.members.splice(index, 1);
-    return { reply: `참여자 ${number}번의 등록을 해제했습니다.` };
+    return { reply: `참여자 ${number}번 · 등록 해제 완료` };
   }
 
-  const current = input.isOwner ? settings : { ...settingsFor(member, now), interval: settings.interval };
-  const result = applyCommand(current, input.text, now, input.isOwner);
+  const activeRecipients = 1 + community.members.filter(entry => settingsFor(entry, now).dates.length > 0).length;
+  const result = applyCommand(current, text, now, isOwner, activeRecipients);
   if (!result) return null;
-  if (member && !input.isOwner) member.dates = result.settings.dates;
+  if (!isOwner) member.dates = result.settings.dates;
 
   let { reply } = result;
   if (command === "/status") {
     const lastCheck = monitoring?.lastSuccessfulCheck ??
       (monitoring?.status === "calendar_read" ? monitoring.lastChecked : null);
-    const lastAlert = monitoring?.lastAlerts?.[input.isOwner ? ownerKey : "member-" + member.number];
+    const lastAlert = monitoring?.lastAlerts?.[isOwner ? ownerKey : "member-" + member.number];
     if (lastCheck) reply += "\n최근 정상 조회 " + localTime.format(new Date(lastCheck));
     if (lastAlert) reply += "\n내 최근 알림 " + localTime.format(new Date(lastAlert));
   }

@@ -1,12 +1,12 @@
 import { DurableObject } from "cloudflare:workers";
-import { shareScan } from "./availability.mjs";
+import { formatReport, queueReports } from "./availability.mjs";
 import { communityCommand, communityFor, ownerKey, recipients } from "./community.mjs";
-import { isoDay, settingsFor, shouldScan } from "./settings.mjs";
+import { mainKeyboard } from "./menu.mjs";
+import { settingsFor, shouldScan } from "./settings.mjs";
 
-const reservationUrl = "https://korailretail.ezwel.com/pc/lodgement/corporate-lodge/reservation/guest/1003" +
-  "?seasDivCd=1001&ldgPksnPlcyNo=1&ldgOrdAplNos=1&ldgClntRgmNo=2078&accmBrCd=11966";
 const loginCooldown = 24 * 60 * 60 * 1000;
 const json = (data) => Response.json(data, { headers: { "Cache-Control": "no-store" } });
+const menuKey = (chatId) => "menu:" + (chatId ?? ownerKey);
 
 function monitor(env) {
   return env.NAKROOM.get(env.NAKROOM.idFromName("monitor"));
@@ -105,11 +105,15 @@ export class NakRoomMonitor extends DurableObject {
       const now = Date.now();
       const settings = settingsFor(await storage.get("settings"), now);
       const community = communityFor(await storage.get("community"));
-      const monitoring = /^\/status(?:@\w+)?(?:\s|$)/.test(input.text) ? await storage.get("monitor") : null;
-      const result = communityCommand(settings, community, input, now, monitoring);
-      if (!result) return { reply: null };
+      const monitoring = input.text.trim() === "내 감시 날짜" || /^\/status(?:@\w+)?(?:\s|$)/.test(input.text)
+        ? await storage.get("monitor") : null;
+      const key = menuKey(input.isOwner ? undefined : input.chatId);
+      const command = communityCommand(settings, community, input, now, monitoring, await storage.get(key));
+      if (!command) return { reply: null };
+      const { menu, ...result } = command;
       await storage.put("settings", settings);
       await storage.put("community", community);
+      await storage.put(key, menu ?? null);
       recent.push({ updateId: input.updateId, chatId: input.chatId, result });
       await storage.put("recentCommands", recent.slice(-32));
       return result;
@@ -126,7 +130,7 @@ export class NakRoomMonitor extends DurableObject {
     const { settings, community } = await this.subscriptions(now);
     const watchDates = [...new Set([...settings.dates, ...community.members.flatMap(member => member.dates)])];
     const state = await this.ctx.storage.get("monitor") ?? {
-      availability: [], outbox: [], session: null, nextLogin: 0, loginNotice: false,
+      outbox: [], session: null, nextLogin: 0, loginNotice: false,
     };
     state.lastChecked = new Date(now).toISOString();
 
@@ -158,7 +162,7 @@ export class NakRoomMonitor extends DurableObject {
       state.defaultDates = result.scan.defaultDates;
       state.availableEntries = result.scan.rooms.filter(room => room.count > 0).length;
       state.pendingDateCount = result.scan.pendingDates?.length ?? 0;
-      shareScan(state, result.scan, recipients(current.settings, current.community, state.defaultDates));
+      queueReports(state, result.scan, recipients(current.settings, current.community, state.defaultDates), watchDates);
     } else if (result.status === "calendar_read") {
       state.status = "calendar_incomplete";
     } else {
@@ -166,7 +170,7 @@ export class NakRoomMonitor extends DurableObject {
         state.session = null;
         if (!state.loginNotice) {
           state.loginNotice = true;
-          state.outbox.push({ type: "login", text: "이지웰 로그인이 필요해 예약 달력을 읽지 못했습니다." });
+          state.outbox.push({ type: "login", text: "이지웰 로그인 필요 · 조회 실패" });
         }
       }
     }
@@ -177,44 +181,38 @@ export class NakRoomMonitor extends DurableObject {
   }
 
   async flushAlerts(state) {
-    const now = Date.now();
-    const today = isoDay.format(new Date(now));
-    const groups = new Map();
-    for (const entry of state.outbox) {
-      const key = entry.recipient ?? ownerKey;
-      if (entry.date && entry.date < today) continue;
-      if (!groups.has(key)) groups.set(key, []);
-      groups.get(key).push(entry);
-    }
-
-    // A single recipient's unreachable Telegram chat must not hold up other recipients.
     const remaining = [];
     const lastAlerts = state.lastAlerts ?? {};
-    let sentGroups = 0;
-    for (const [key, queued] of groups) {
+    let sends = 0;
+    for (const queued of state.outbox) {
+      if (queued.type !== "report" && queued.type !== "login") continue;
+      if (queued.type === "report" && state.status !== "calendar_read") {
+        remaining.push(queued);
+        continue;
+      }
+      const key = queued.recipient ?? ownerKey;
       const latest = await this.subscriptions();
       const viewer = recipients(latest.settings, latest.community, state.defaultDates).find(entry => entry.key === key);
       if (!viewer) continue;
-      const entries = queued.filter(entry => !entry.date || viewer.dates.has(entry.date));
-      if (!entries.length) continue;
-      if (sentGroups === 20) {
-        remaining.push(...entries);
-        continue;
+      const messages = queued.type === "report" ? formatReport(queued, viewer.dates) : ["이지웰 로그인 필요 · 조회 실패"];
+      if (!messages.length) continue;
+      const menu = await this.ctx.storage.get(menuKey(viewer.chatId));
+      const keyboard = menu ? undefined : mainKeyboard(key === ownerKey);
+      let delivered = true;
+      for (const text of messages) {
+        if (sends >= 20) {
+          delivered = false;
+          break;
+        }
+        sends++;
+        const sent = await this.vercel({ action: "notify", recipient: viewer.chatId, text, keyboard }).catch(() => null);
+        if (sent?.status !== "sent") {
+          delivered = false;
+          break;
+        }
+        lastAlerts[key] = new Date().toISOString();
       }
-      sentGroups++;
-      const batch = [];
-      let length = 0;
-      for (const entry of entries) {
-        length += entry.text.length + 1;
-        if (length > 3200) break;
-        batch.push(entry);
-      }
-      const sections = batch.map(entry => entry.text);
-      if (batch.some(entry => entry.type === "room")) sections.push("예약 페이지 " + reservationUrl);
-      const text = ["낙산연수원 알림", ...sections].join("\n");
-      const sent = await this.vercel({ action: "notify", recipient: viewer.chatId, text }).catch(() => null);
-      if (sent?.status === "sent") lastAlerts[key] = new Date().toISOString();
-      remaining.push(...entries.slice(sent?.status === "sent" ? batch.length : 0));
+      if (!delivered) remaining.push(queued);
     }
     state.outbox = remaining;
     state.lastAlerts = lastAlerts;

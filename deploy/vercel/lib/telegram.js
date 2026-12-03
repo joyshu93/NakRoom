@@ -24,4 +24,9 @@ async function callTelegram(token, method, body) {
   return { status: response.status, data: await response.json().catch(() => null) };
 }
 
-module.exports = { callTelegram, getBotToken, isOperator, matchesSecret };
+function replyKeyboard(keyboard) {
+  if (!Array.isArray(keyboard) || !keyboard.length) return undefined;
+  return { keyboard, resize_keyboard: true, is_persistent: true };
+}
+
+module.exports = { callTelegram, getBotToken, isOperator, matchesSecret, replyKeyboard };

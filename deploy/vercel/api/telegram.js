@@ -1,5 +1,5 @@
 const { createHmac } = require("node:crypto");
-const { callTelegram, getBotToken, isOperator, matchesSecret } = require("../lib/telegram");
+const { callTelegram, getBotToken, isOperator, matchesSecret, replyKeyboard } = require("../lib/telegram");
 
 function validUpdate(update, now) {
   const message = update?.message;
@@ -7,9 +7,7 @@ function validUpdate(update, now) {
       message.chat.id <= 0 || message.from?.id !== message.chat.id ||
       message.from.is_bot !== false || !Number.isSafeInteger(update.update_id) ||
       message.date < now - 10 * 60 || !Number.isSafeInteger(message.date)) return false;
-  if (typeof message.text !== "string" || message.text.length > 1500) return false;
-  return /^\/(interval|add|remove|status|help|invite|members|revoke)(?:@\w+)?(?:\s|$)/.test(message.text) ||
-    /^\/start(?:@\w+)?(?: invite_[a-f0-9]{32})?$/.test(message.text);
+  return typeof message.text === "string" && message.text.length <= 1500 && Boolean(message.text.trim());
 }
 
 async function manageWebhook(request, response, secret) {
@@ -63,7 +61,7 @@ module.exports = async function handler(request, response) {
       body: JSON.stringify({ updateId: update.update_id, text: update.message.text, chatId, isOwner }),
     });
     if (!result.ok) return response.status(502).end();
-    const { reply, inviteCode } = await result.json();
+    const { reply, inviteCode, keyboard } = await result.json();
     if (!reply) return response.status(200).end();
     let text = reply;
     if (inviteCode && isOwner) {
@@ -73,7 +71,7 @@ module.exports = async function handler(request, response) {
       text += "\nhttps://t.me/" + bot + "?start=" + encodeURIComponent(inviteCode);
     }
     return response.json({ method: "sendMessage", chat_id: chatId, text,
-      link_preview_options: { is_disabled: true } });
+      link_preview_options: { is_disabled: true }, reply_markup: replyKeyboard(keyboard) });
   } catch {
     return response.status(502).end();
   }

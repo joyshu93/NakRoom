@@ -1,7 +1,7 @@
 const { createCipheriv, createDecipheriv, randomBytes } = require("node:crypto");
 const { classifyLoginText, findVisibleLoginControls, readLoginMessage } = require("../lib/login-diagnostic");
 const { daySelector, readCalendar, reservationUrl } = require("../lib/calendar");
-const { callTelegram, getBotToken, isOperator } = require("../lib/telegram");
+const { callTelegram, getBotToken, isOperator, replyKeyboard } = require("../lib/telegram");
 
 const loginSelector = 'input[type="password"]';
 const envelopeLifetime = 24 * 60 * 60 * 1000;
@@ -103,7 +103,7 @@ async function signIn(page) {
   }
 }
 
-async function telegramRequest(method, text, recipient) {
+async function telegramRequest(method, text, recipient, keyboard) {
   const token = getBotToken();
   const chatId = recipient ?? process.env.TELEGRAM_CHAT_ID?.trim();
   if (!token || !chatId) return "telegram_not_configured";
@@ -112,7 +112,7 @@ async function telegramRequest(method, text, recipient) {
   const body = method === "getMe" ? {} : { chat_id: chatId };
   if (method === "sendMessage") {
     if (typeof text !== "string" || !text.length || text.length > 3900) return "invalid_notification";
-    Object.assign(body, { text, link_preview_options: { is_disabled: true } });
+    Object.assign(body, { text, link_preview_options: { is_disabled: true }, reply_markup: replyKeyboard(keyboard) });
   }
   try {
     const { status, data } = await callTelegram(token, method, body);
@@ -161,7 +161,7 @@ module.exports = async function handler(request, response) {
         (typeof input.recipient !== "string" || !/^[1-9]\d{0,15}$/.test(input.recipient))) {
       return response.status(400).json({ status: "telegram_chat_id_format" });
     }
-    return response.json({ status: await telegramRequest("sendMessage", input.text, input.recipient) });
+    return response.json({ status: await telegramRequest("sendMessage", input.text, input.recipient, input.keyboard) });
   }
   if (input?.action === "telegram-status") {
     const chat = await telegramRequest("getChat");

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { communityCommand, communityFor, recipients } from "./community.mjs";
-import { shareScan } from "./availability.mjs";
+import { formatReport, queueReports } from "./availability.mjs";
 import { settingsFor } from "./settings.mjs";
 
 const now = Date.parse("2026-12-03T15:00:00+09:00");
@@ -50,27 +50,39 @@ test("date changes are private, the administrator owns the interval, and revoked
   assert.match(send(first, "/start " + invite()).reply, /3번/);
 });
 
-test("a shared scan delivers existing rooms to a new watcher and keeps notifications separate", () => {
+test("a shared scan keeps each person's report separate on every check", () => {
   const { settings, community, invite, send } = fixture();
   const existing = { date: "2026-12-04", room: "일반실", count: 2 };
-  const state = { availability: [existing], outbox: [] };
+  const state = { outbox: [] };
   send(first, "/start " + invite());
   send(first, "/add 2026-12-04");
   send(second, "/start " + invite());
   send(second, "/add 2026-12-07");
   const watchers = recipients(settings, community, [existing.date]);
-  const scan = { today: "2026-12-03", closedDates: [], rooms: [
+  const scan = { defaultDates: [existing.date], rooms: [
     existing, { date: "2026-12-07", room: "특실", count: 1 },
   ] };
-  shareScan(state, scan, watchers);
-  assert.deepEqual(state.outbox.map(({ recipient, date }) => [recipient, date]), [
-    ["member-1", "2026-12-04"], ["member-2", "2026-12-07"],
-  ]);
-  state.outbox = [];
-  shareScan(state, scan, watchers);
-  assert.deepEqual(state.outbox, []);
-  shareScan(state, { ...scan, rooms: [scan.rooms[1]], closedDates: [existing.date] }, watchers);
-  shareScan(state, scan, watchers);
-  assert.deepEqual(state.outbox.map(x => x.recipient), ["owner", "member-1"]);
-  assert.ok(state.outbox.every(x => x.text.includes("예약 가능으로 변경")));
+  for (const _ of [1, 2]) {
+    queueReports(state, scan, watchers, ["2026-12-07", ...settings.dates]);
+    assert.deepEqual(state.outbox.map((r, index) => [r.recipient, formatReport(r, watchers[index].dates)[0]]), [
+      ["owner", "12/04(금)\n일반실 2개"], ["member-1", "12/04(금)\n일반실 2개"], ["member-2", "12/07(월)\n특실 1개"],
+    ]);
+  }
+});
+
+test("new Telegram members see a Korean menu and can add dates by button", () => {
+  const { settings, community, invite } = fixture();
+  const click = (text, menu) => communityCommand(settings, community, { ...first, text }, now, null, menu);
+  const joined = click("/start " + invite());
+  assert.match(joined.reply, /등록 완료[\s\S]*NakRoom 사용법/);
+  assert.ok(joined.keyboard.flat().includes("날짜 추가"));
+  assert.ok(!joined.keyboard.flat().includes("감시 간격"));
+  const calendar = click("날짜 추가");
+  assert.ok(calendar.keyboard.flat().includes("12/07"));
+  assert.match(click("12/07", calendar.menu).reply, /추가 완료/);
+  assert.match(click("내 감시 날짜").reply, /2026-12-07/);
+  assert.deepEqual(settings.dates, ["2026-12-09"]);
+  const remove = click("날짜 삭제");
+  assert.ok(remove.keyboard.flat().includes("2026-12-07"));
+  assert.match(click("2026-12-07", remove.menu).reply, /삭제 완료/);
 });

@@ -1,30 +1,35 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyScan } from "./availability.mjs";
+import { formatReport, queueReports } from "./availability.mjs";
 
-const date = "2026-12-04";
-const room = (count) => ({ date, room: "일반실", count });
-const scan = (rooms, closedDates = []) => ({ today: "2026-12-03", rooms, closedDates });
+const friday = "2026-12-04";
+const monday = "2026-12-07";
+const dates = new Set([friday, monday]);
 
-test("detects reopening after a full-day closure and sends each observed change once", () => {
-  const initial = applyScan([], scan([room(2)]));
-  assert.match(initial.messages[0].text, /빈방 확인/);
-  const closure = applyScan(initial.availability, scan([], [date]));
-  assert.deepEqual(closure.messages, []);
-  const reopened = applyScan(closure.availability, scan([room(2)]));
-  assert.match(reopened.messages[0].text, /예약 가능으로 변경/);
-  assert.deepEqual(applyScan(reopened.availability, scan([room(2)])).messages, []);
+test("reports each date, room and count without links or change text on every scan", () => {
+  const state = { outbox: [{ type: "room", text: "old change alert" }] };
+  const scan = { defaultDates: [friday], rooms: [
+    { date: monday, room: "일반실", count: 1 },
+    { date: friday, room: "특실", count: 2 },
+    { date: friday, room: "일반실", count: 3 },
+    { date: friday, room: "마감 객실", count: 0 },
+  ] };
+  const subscribers = [{ key: "owner", dates }];
+  const expected = ["12/04(금)\n일반실 3개 · 특실 2개\n\n12/07(월)\n일반실 1개"];
+  for (const _ of [1, 2]) {
+    queueReports(state, scan, subscribers, [monday]);
+    assert.equal(state.outbox.length, 1);
+    assert.deepEqual(formatReport(state.outbox[0], dates), expected);
+  }
 });
 
-test("detects reopening after a day first seen closed, plus a later increase", () => {
-  const closure = applyScan([], scan([], [date]));
-  const opened = applyScan(closure.availability, scan([room(1)]));
-  assert.match(opened.messages[0].text, /예약 가능으로 변경/);
-  assert.match(applyScan(opened.availability, scan([room(2)])).messages[0].text, /잔여 객실 증가/);
-});
-
-test("keeps the prior count for a day without a published status", () => {
-  const unknown = applyScan([room(2)], scan([]));
-  assert.deepEqual(unknown.availability, [room(2)]);
-  assert.deepEqual(unknown.messages, []);
+test("sends an empty report to subscribers, and excludes unselected or unpublished dates", () => {
+  const state = { outbox: [] };
+  const subs = [{ key: "owner", dates: new Set([friday]) },
+    { key: "guest", dates: new Set([monday]) }, { key: "empty", dates: new Set() }];
+  queueReports(state, { defaultDates: [friday], rooms: [], pendingDates: [monday] }, subs, [monday]);
+  assert.deepEqual(state.outbox.map(x => x.recipient), ["owner", "guest"]);
+  assert.deepEqual(formatReport(state.outbox[0], new Set()), []);
+  assert.deepEqual(formatReport(state.outbox[0], new Set([friday])), ["빈방 없음"]);
+  assert.deepEqual(formatReport(state.outbox[1], new Set([monday])), ["공개된 감시 날짜 없음"]);
 });

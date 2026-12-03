@@ -59,6 +59,6 @@ test("one Worker scan routes alerts to each eligible recipient and preserves del
   sendSucceeds = true;
   assert.equal((await run()).pendingMessages, 0);
   assert.equal(scanCount, 2);
-  assert.deepEqual(delivered, [undefined, "101", "101"]);
+  assert.deepEqual(delivered, [undefined, "101", "101", undefined]);
   assert.match((await command("100", true, "/status")).reply, /최근 정상 조회.*\n내 최근 알림/);
 });
