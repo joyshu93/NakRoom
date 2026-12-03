@@ -1,9 +1,9 @@
 const { createCipheriv, createDecipheriv, randomBytes, timingSafeEqual } = require("node:crypto");
 const { classifyLoginText, findVisibleLoginControls, readLoginMessage } = require("../lib/login-diagnostic");
-const { daySelector, readCalendar, reservationUrl } = require("../lib/calendar");
+const { readCalendar, reservationUrl } = require("../lib/calendar");
+const { inspectPage, loginRequired, loginSelector, openLoginAfterExpiry, showCalendar } = require("../lib/calendar-navigation");
 const { measureScanCpu } = require("../lib/scan-cpu");
 
-const loginSelector = 'input[type="password"]';
 const envelopeLifetime = 24 * 60 * 60 * 1000;
 
 async function captureSession(page, key) {
@@ -42,29 +42,6 @@ async function restoreSession(page, state) {
     for (const [name, value] of Object.entries(storage)) localStorage.setItem(name, value);
     for (const [name, value] of Object.entries(tabStorage)) sessionStorage.setItem(name, value);
   }, reservationUrl.origin, state.storage, state.tabStorage ?? {});
-}
-
-function loginRequired(page) {
-  const url = new URL(page.url());
-  return url.origin === reservationUrl.origin && url.pathname.includes("/auth/login");
-}
-
-async function showCalendar(page) {
-  const result = await page.goto(reservationUrl.href, { waitUntil: "domcontentloaded", timeout: 12000 });
-  if (result?.status() !== 200) return "calendar_request_failed";
-  return inspectPage(page);
-}
-
-async function inspectPage(page) {
-  await page.waitForSelector(daySelector + ", " + loginSelector, {
-    visible: true, timeout: 6000,
-  }).catch(() => {});
-  const url = new URL(page.url());
-  if (loginRequired(page)) return "login_required";
-  if (url.origin !== reservationUrl.origin || url.pathname !== reservationUrl.pathname) {
-    return "calendar_missing";
-  }
-  return await page.$(daySelector) ? "calendar_visible" : "calendar_missing";
 }
 
 async function signIn(page) {
@@ -150,8 +127,13 @@ async function queryCalendar(input, state, key, maySignIn) {
     const page = await browser.newPage();
     stage = "calendar_open";
     const script = await restoreSession(page, state);
-    const shown = await showCalendar(page);
+    let shown = await showCalendar(page);
     if (script) await page.removeScriptToEvaluateOnNewDocument(script.identifier);
+    if (shown === "session_expired") {
+      if (!maySignIn) return { status: "login_required", loginAttempted };
+      stage = "login_open";
+      shown = await openLoginAfterExpiry(page);
+    }
     if (shown === "login_required" && maySignIn) {
       stage = "login";
       loginAttempted = true;

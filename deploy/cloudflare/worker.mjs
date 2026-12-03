@@ -243,6 +243,7 @@ export class NakRoomMonitor extends DurableObject {
       const notices = {
         login_failed: "이지웰 로그인 필요 · 조회 중단",
         login_required: "이지웰 로그인 필요 · 조회 중단",
+        login_unavailable: "이지웰 로그인 화면 접근 실패 · 조회 중단",
         credentials_needed: "이지웰 로그인 설정 필요 · 조회 중단",
         vercel_limited: "Vercel 실행 제한 · 조회 중단",
       };
