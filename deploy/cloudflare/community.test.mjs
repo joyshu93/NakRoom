@@ -41,8 +41,11 @@ test("date changes are private, the administrator owns the interval, and revoked
   assert.equal(settings.interval, 15);
   send(owner, "/interval 30");
   assert.equal(settings.interval, 30);
-  assert.deepEqual(recipients(settings, community, ["2026-12-04"]).map(r => [...r.dates]), [
-    ["2026-12-04", "2026-12-09"], ["2026-12-07"], ["2026-12-08"],
+  const defaults = ["2026-12-04", "2026-12-05", "2026-12-31"];
+  assert.deepEqual(recipients(settings, community, defaults).map(r => [...r.dates]), [
+    ["2026-12-04", "2026-12-05", "2026-12-31", "2026-12-09"],
+    ["2026-12-04", "2026-12-05", "2026-12-07"],
+    ["2026-12-04", "2026-12-05", "2026-12-08"],
   ]);
   assert.doesNotMatch(send(first, "/status").reply, /2026-12-08|2026-12-09/);
   send(owner, "/revoke 1");
@@ -50,12 +53,12 @@ test("date changes are private, the administrator owns the interval, and revoked
   assert.match(send(first, "/start " + invite()).reply, /3번/);
 });
 
-test("a shared scan keeps each person's report separate on every check", () => {
+test("a shared scan reports Friday and Saturday to everyone and keeps extra dates private", () => {
   const { settings, community, invite, send } = fixture();
   const existing = { date: "2026-12-04", room: "일반실", count: 2 };
   const state = { outbox: [] };
   send(first, "/start " + invite());
-  send(first, "/add 2026-12-04");
+  assert.match(send(first, "/status").reply, /3.07시간/);
   send(second, "/start " + invite());
   send(second, "/add 2026-12-07");
   const watchers = recipients(settings, community, [existing.date]);
@@ -65,7 +68,8 @@ test("a shared scan keeps each person's report separate on every check", () => {
   for (const _ of [1, 2]) {
     queueReports(state, scan, watchers, ["2026-12-07", ...settings.dates]);
     assert.deepEqual(state.outbox.map((r, index) => [r.recipient, formatReport(r, watchers[index].dates)[0]]), [
-      ["owner", "12/04(금)\n일반실 2개"], ["member-1", "12/04(금)\n일반실 2개"], ["member-2", "12/07(월)\n특실 1개"],
+      ["owner", "12/04(금)\n일반실 2개"], ["member-1", "12/04(금)\n일반실 2개"],
+      ["member-2", "12/04(금)\n일반실 2개\n\n12/07(월)\n특실 1개"],
     ]);
   }
 });

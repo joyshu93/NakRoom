@@ -75,12 +75,13 @@ export function applyCommand(settings, text, now, isOwner = true, alertRecipient
       settings.dates = dates.filter(day => !removing.has(day));
       const removed = dates.filter(day => removing.has(day));
       reply = removed.length === 1 ? `${removed[0]} 삭제 완료` : `날짜 ${removed.length}개 삭제 완료`;
-      if (isOwner) reply += " · 기본 금·토 감시 유지";
+      reply += " · 기본 금·토 감시 유지";
     }
   } else if (command === "/status") {
     reply = [
       `감시 간격 ${interval}분 · 한국 시간 06:00부터 다음 날 02:00 전까지`,
       `30일 예상 CPU ${estimatedCpuHours(interval, alertRecipients).toFixed(2)}시간 · 무료 한도 ${freeCpuHours}시간`,
+      "공통 감시 · 기본 금·토",
       dates.length ? "추가한 날짜 " + dates.join(", ") : "추가한 날짜 없음",
     ].join("\n");
   } else {

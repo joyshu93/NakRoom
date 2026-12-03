@@ -9,6 +9,7 @@ export function mainKeyboard(isOwner) {
 export function menuGuide(isOwner) {
   return [
     "NakRoom 사용법",
+    "감시 날짜 · 기본 금·토 + 내가 추가한 날짜",
     "날짜 추가 · 달력에서 원하는 날짜 선택",
     "날짜 삭제 · 내 목록에서 날짜 선택",
     "내 감시 날짜 · 추가한 날짜와 최근 조회 확인",

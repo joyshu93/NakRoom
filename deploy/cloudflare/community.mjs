@@ -13,10 +13,14 @@ export function communityFor(stored) {
 }
 
 export function recipients(settings, community, defaultDates = []) {
+  const sharedDates = defaultDates.filter(date => {
+    const weekday = new Date(date + "T00:00:00Z").getUTCDay();
+    return weekday === 5 || weekday === 6;
+  });
   return [
     { key: ownerKey, dates: new Set([...defaultDates, ...settings.dates]) },
     ...community.members.map(member => ({
-      key: "member-" + member.number, chatId: member.chatId, dates: new Set(member.dates),
+      key: "member-" + member.number, chatId: member.chatId, dates: new Set([...sharedDates, ...member.dates]),
     })),
   ];
 }
@@ -72,7 +76,7 @@ function manageCommand(settings, community, current, { isOwner }, text, now, mon
     return { reply: `참여자 ${number}번 · 등록 해제 완료` };
   }
 
-  const activeRecipients = 1 + community.members.filter(entry => settingsFor(entry, now).dates.length > 0).length;
+  const activeRecipients = 1 + community.members.length;
   const result = applyCommand(current, text, now, isOwner, activeRecipients);
   if (!result) return null;
   if (!isOwner) member.dates = result.settings.dates;
