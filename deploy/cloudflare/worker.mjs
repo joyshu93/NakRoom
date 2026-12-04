@@ -76,6 +76,7 @@ export class NakRoomMonitor extends DurableObject {
         pendingDateCount: state?.pendingDateCount ?? 0, checking: Boolean(this.running),
         memberCount: community.members.length, lastSuccessfulCheck: state?.lastSuccessfulCheck ?? null,
         lastOwnerAlert: state?.lastAlerts?.[ownerKey] ?? null, lastScanCpuMs: state?.lastScanCpuMs ?? null,
+        lastScanTimings: state?.lastScanTimings ?? null,
         scanCpuSamples: usage.samples, measuredCpuHours: usage.measuredCpuHours });
     }
     const settings = settingsFor(await this.ctx.storage.get("settings"), Date.now());
@@ -152,7 +153,9 @@ export class NakRoomMonitor extends DurableObject {
 
   async subscriptions(now = Date.now()) {
     const stored = await this.ctx.storage.get(["settings", "community"]);
-    return { settings: settingsFor(stored.get("settings"), now), community: communityFor(stored.get("community")) };
+    const community = communityFor(stored.get("community"));
+    const members = community.members.map(member => ({ ...member, dates: settingsFor(member, now).dates }));
+    return { settings: settingsFor(stored.get("settings"), now), community: { ...community, members } };
   }
 
   async calendarDates(request) {
@@ -204,6 +207,7 @@ export class NakRoomMonitor extends DurableObject {
 
     state.status = result.status;
     state.lastScanCpuMs = Number.isFinite(result.scanCpuMs) ? result.scanCpuMs : null;
+    state.lastScanTimings = result.timings ?? null;
     state.scanCpuHistory = recordCpu(state.scanCpuHistory, now, state.lastScanCpuMs);
     if (result.session && ["calendar_read", "calendar_incomplete"].includes(result.status)) {
       state.nextLogin = 0;

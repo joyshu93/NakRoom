@@ -49,4 +49,4 @@ async function openLoginAfterExpiry(browser, expiredPage) {
   return { page, shown: ["login_required", "calendar_visible"].includes(shown) ? shown : "login_unavailable" };
 }
 
-module.exports = { inspectPage, loginRequired, loginSelector, openLoginAfterExpiry, showCalendar };
+module.exports = { inspectPage, loginRequired, loginSelector, openLoginAfterExpiry, sessionExpired, showCalendar };

@@ -1,5 +1,5 @@
 import { koreanPublicHolidays } from "./korean-holidays.mjs";
-import { weekdays } from "./settings.mjs";
+import { closureWeekday, weekdays } from "./settings.mjs";
 
 export function calendarPage() {
   const nonce = crypto.randomUUID().replaceAll("-", "");
@@ -69,13 +69,13 @@ export function calendarPage() {
     <div class="week" aria-hidden="true">${weekdays.map((day, index) =>
       `<span${index === 0 || index === 6 ? ' class="holiday"' : ""}>${day}</span>`).join("")}</div>
     <section class="days" id="days" aria-labelledby="month"></section>
-    <p class="legend">빨간 숫자 주말·공휴일 · 👁 내가 추가한 날짜</p>
+    <p class="legend">빨간 숫자 주말·공휴일 · 👁 내가 추가한 날짜 · 화요일 휴관</p>
     <p id="status" role="status">달력 불러오는 중…</p>
     <button id="done" type="button" hidden>완료</button>
   </main>
   <script type="module" nonce="${nonce}">
     import { startCalendar } from "/calendar/ui.js";
-    startCalendar(${JSON.stringify([...koreanPublicHolidays])}, ${JSON.stringify(weekdays)});
+    startCalendar(${JSON.stringify([...koreanPublicHolidays])}, ${JSON.stringify(weekdays)}, ${closureWeekday});
   </script>
 </body>
 </html>`;

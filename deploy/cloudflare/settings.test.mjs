@@ -41,11 +41,13 @@ test("rejects intervals above the free estimate without replacing saved settings
 test("adds multiple dates, rejects invalid dates, and removes only requested additions", () => {
   const now = seoul("12:00");
   const settings = settingsFor(undefined, now);
-  applyCommand(settings, "/add 2026-12-04, 2027-01-05 2026-12-04", now);
-  assert.deepEqual(settings.dates, ["2026-12-04", "2027-01-05"]);
-  applyCommand(settings, "/add 2027-02-29 2027-01-06", now);
-  assert.deepEqual(settings.dates, ["2026-12-04", "2027-01-05"]);
+  const added = applyCommand(settings, "/add 2026-12-04, 2027-01-06 2026-12-04 2027-01-05", now);
+  assert.deepEqual(settings.dates, ["2026-12-04", "2027-01-06"]);
+  assert.match(added.reply, /화요일 휴관/);
+  assert.equal(applyCommand(settings, "/add 2026-12-08", now).reply, "화요일 휴관 · 감시 제외");
+  applyCommand(settings, "/add 2027-02-29 2027-01-07", now);
+  assert.deepEqual(settings.dates, ["2026-12-04", "2027-01-06"]);
   applyCommand(settings, "/remove 2026-12-04", now);
-  assert.deepEqual(settings.dates, ["2027-01-05"]);
+  assert.deepEqual(settings.dates, ["2027-01-06"]);
   assert.deepEqual(settingsFor(settings, Date.parse("2027-01-07T00:00:00+09:00")).dates, []);
 });

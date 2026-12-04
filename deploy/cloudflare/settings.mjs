@@ -5,6 +5,11 @@ const intervalDefault = 15;
 const dateLimit = 80;
 export const isoDay = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Seoul", dateStyle: "short" });
 export const weekdays = Array.from("일월화수목금토");
+export const closureWeekday = 2;
+
+export function isWeeklyClosure(date) {
+  return new Date(date + "T00:00:00Z").getUTCDay() === closureWeekday;
+}
 
 export function dateWithWeekday(date) {
   return `${date}(${weekdays[new Date(date + "T00:00:00Z").getUTCDay()]})`;
@@ -21,7 +26,7 @@ export function settingsFor(stored, now) {
   const today = isoDay.format(new Date(now));
   return {
     interval: stored?.interval ?? intervalDefault,
-    dates: (stored?.dates ?? []).filter(day => day >= today),
+    dates: (stored?.dates ?? []).filter(day => day >= today && !isWeeklyClosure(day)),
   };
 }
 
@@ -59,14 +64,18 @@ export function applyCommand(settings, text, now, isOwner = true, secondsPerScan
     } else if (command === "/add" && args.some(value => value < today)) {
       reply = "오늘부터 선택 가능 · 지난 날짜 제외";
     } else if (command === "/add") {
-      const combined = [...new Set([...dates, ...args])].sort();
-      if (combined.length > dateLimit) {
+      const eligible = args.filter(date => !isWeeklyClosure(date));
+      const combined = [...new Set([...dates, ...eligible])].sort();
+      if (!eligible.length) {
+        reply = "화요일 휴관 · 감시 제외";
+      } else if (combined.length > dateLimit) {
         reply = `추가 날짜 최대 ${dateLimit}개`;
       } else {
         settings.dates = combined;
         const added = combined.filter(date => !dates.includes(date));
         if (added.length === 1) reply = `${dateWithWeekday(added[0])} 추가 완료`;
         else reply = added.length ? `날짜 ${added.length}개 추가 완료` : "이미 추가된 날짜";
+        if (eligible.length < args.length) reply += "\n화요일 휴관 · 감시 제외";
       }
     } else {
       const removing = new Set(args);

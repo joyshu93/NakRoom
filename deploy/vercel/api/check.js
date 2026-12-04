@@ -1,12 +1,14 @@
 const { createCipheriv, createDecipheriv, randomBytes, timingSafeEqual } = require("node:crypto");
 const { classifyLoginText, findVisibleLoginControls, readLoginMessage } = require("../lib/login-diagnostic");
 const { readCalendar, reservationUrl } = require("../lib/calendar");
-const { inspectPage, loginRequired, loginSelector, openLoginAfterExpiry, showCalendar } = require("../lib/calendar-navigation");
+const { inspectPage, loginRequired, loginSelector, openLoginAfterExpiry, sessionExpired,
+  showCalendar } = require("../lib/calendar-navigation");
 const { measureScanCpu } = require("../lib/scan-cpu");
 
 const envelopeLifetime = 24 * 60 * 60 * 1000;
 
 async function captureSession(page, key) {
+  if (new URL(page.url()).origin !== reservationUrl.origin || loginRequired(page) || sessionExpired(page)) return undefined;
   const cookies = (await page.browserContext().cookies()).filter(({ domain }) => {
     const hostname = domain.replace(/^\./, "");
     return reservationUrl.hostname === hostname || reservationUrl.hostname.endsWith("." + hostname);
@@ -108,14 +110,22 @@ module.exports = async function handler(request, response) {
   }
 
   const cpu = measureScanCpu();
-  const outcome = await queryCalendar(input, state, key, maySignIn);
-  return response.json({ region, ...outcome, scanCpuMs: cpu() });
+  const timings = {};
+  const outcome = await queryCalendar(input, state, key, maySignIn, timings);
+  return response.json({ region, ...outcome, scanCpuMs: cpu(), timings });
 };
 
-async function queryCalendar(input, state, key, maySignIn) {
+async function queryCalendar(input, state, key, maySignIn, timings) {
   let browser;
   let loginAttempted = false;
   let stage = "browser_start";
+  let started = performance.now();
+  function nextStage(next) {
+    const now = performance.now();
+    timings[stage] = Math.round(now - started);
+    started = now;
+    stage = next;
+  }
   try {
     const { default: chromium } = await import("@sparticuz/chromium");
     const { default: puppeteer } = await import("puppeteer-core");
@@ -123,17 +133,17 @@ async function queryCalendar(input, state, key, maySignIn) {
       args: chromium.args, executablePath: await chromium.executablePath(), headless: "shell", timeout: 12000,
     });
     let page = await browser.newPage();
-    stage = "calendar_open";
+    nextStage("calendar_open");
     const script = await restoreSession(page, state);
     let shown = await showCalendar(page);
     if (script) await page.removeScriptToEvaluateOnNewDocument(script.identifier);
     if (shown === "session_expired") {
       if (!maySignIn) return { status: "login_required", loginAttempted };
-      stage = "login_open";
+      nextStage("login_open");
       ({ page, shown } = await openLoginAfterExpiry(browser, page));
     }
     if (shown === "login_required" && maySignIn) {
-      stage = "login";
+      nextStage("login");
       loginAttempted = true;
       const reason = await signIn(page);
       if (reason) return { status: "login_failed", reason, loginAttempted };
@@ -141,19 +151,25 @@ async function queryCalendar(input, state, key, maySignIn) {
       return { status: shown, loginAttempted };
     }
 
-    stage = "calendar_read";
-    const session = await captureSession(page, key);
+    nextStage("calendar_read");
+    let scan;
     try {
       const watchDates = Array.isArray(input.watchDates) ? input.watchDates : [];
-      const scan = await readCalendar(page, undefined, watchDates);
-      const refreshed = await captureSession(page, key);
-      return { status: "calendar_read", scan, session: refreshed, loginAttempted };
+      scan = await readCalendar(page, undefined, watchDates);
     } catch {
+      if (loginRequired(page) || sessionExpired(page)) return { status: "login_required", loginAttempted };
+      nextStage("session_save");
+      const session = await captureSession(page, key).catch(() => undefined);
       return { status: "calendar_incomplete", session, loginAttempted };
     }
+    nextStage("session_save");
+    const session = await captureSession(page, key).catch(() => undefined);
+    return { status: "calendar_read", scan, session, loginAttempted };
   } catch {
     return { status: "scan_failed", stage, loginAttempted };
   } finally {
+    nextStage("browser_close");
     if (browser) await browser.close().catch(() => {});
+    nextStage("done");
   }
 }

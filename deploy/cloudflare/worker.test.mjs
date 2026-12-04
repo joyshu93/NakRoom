@@ -30,6 +30,7 @@ function memoryStorage(records = new Map()) {
 }
 
 test("one Worker scan routes alerts directly, retries failed sends and warns only the owner during an outage", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-04T10:00:00+09:00") });
   const today = isoDay.format(new Date());
   const storage = memoryStorage();
   const monitor = new NakRoomMonitor({ storage }, { TELEGRAM_BOT_TOKEN: "100:fake", TELEGRAM_CHAT_ID: "100" });
@@ -46,6 +47,7 @@ test("one Worker scan routes alerts directly, retries failed sends and warns onl
   });
   monitor.vercel = async (body) => {
     assert.equal(body.action, "scan");
+    assert.deepEqual(body.watchDates, [today]);
     scanCount++;
     return { status: "calendar_read", scanCpuMs: 5000,
       scan: { today, rooms: [room], closedDates: [], defaultDates: [] } };
@@ -61,6 +63,9 @@ test("one Worker scan routes alerts directly, retries failed sends and warns onl
   assert.equal((await command("102", false, "/start " + invite.inviteCode)).reply, null);
   await command("101", false, "/add " + today);
   await command("100", true, "/add " + today);
+  const existing = await storage.get("community");
+  existing.members[0].dates.push("2026-12-03", "2026-12-08");
+  await storage.put("community", existing);
   assert.equal((await run()).pendingMessages, 1);
   assert.equal(scanCount, 1);
   assert.deepEqual(delivered.map(message => message.chat_id), ["100", "101"]);

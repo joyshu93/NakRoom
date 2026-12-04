@@ -34,9 +34,9 @@ test("date changes are private, the administrator owns the interval, and revoked
   const { community, settings, invite, send } = fixture();
   send(first, "/start " + invite());
   send(second, "/start " + invite());
-  send(first, "/add 2026-12-07 2026-12-08");
-  send(second, "/add 2026-12-08");
-  send(first, "/remove 2026-12-08");
+  send(first, "/add 2026-12-07 2026-12-10");
+  send(second, "/add 2026-12-10");
+  send(first, "/remove 2026-12-10");
   assert.match(send(first, "/interval 30").reply, /관리자만/);
   assert.equal(settings.interval, 15);
   send(owner, "/interval 30");
@@ -45,9 +45,9 @@ test("date changes are private, the administrator owns the interval, and revoked
   assert.deepEqual(recipients(settings, community, defaults).map(r => [...r.dates]), [
     ["2026-12-04", "2026-12-05", "2026-12-31", "2026-12-09"],
     ["2026-12-04", "2026-12-05", "2026-12-07"],
-    ["2026-12-04", "2026-12-05", "2026-12-08"],
+    ["2026-12-04", "2026-12-05", "2026-12-10"],
   ]);
-  assert.doesNotMatch(send(first, "/status").reply, /2026-12-08|2026-12-09/);
+  assert.doesNotMatch(send(first, "/status").reply, /2026-12-10|2026-12-09/);
   send(owner, "/revoke 1");
   assert.equal(send(first, "/status"), null);
   assert.match(send(first, "/start " + invite()).reply, /3번/);
@@ -97,13 +97,14 @@ test("registered members can open the new calendar and still use an earlier cale
   assert.match(yearEnd.reply, /👁 내가 추가한 날짜 · 🔴25, 31$/);
   assert.match(click("이전 달", calendar.menu).reply, /👁 내가 추가한 날짜 · 🔴25, 31$/);
   const dateLabels = yearEnd.inlineKeyboard.slice(1, -2).flat().map(item => item.text).filter(label => label !== "·");
-  assert.deepEqual(dateLabels, Array.from({ length: 29 }, (_, index) => String(index + 3)));
+  assert.deepEqual(dateLabels, Array.from({ length: 29 }, (_, index) => index + 3)
+    .filter(day => ![8, 15, 22, 29].includes(day)).map(String));
   assert.equal(press(calendar.inlineKeyboard[1][2], calendar.menu), null);
   assert.equal(press(button(calendar, "7"), launch.menu), null);
   const january = press(button(calendar, "다음 달 ›"), calendar.menu);
   assert.match(january.reply, /2027년 1월/);
   const february = press(button(january, "다음 달 ›"), january.menu);
-  assert.match(february.reply, /🔴 주말·공휴일 · 6, 7, 8, 9, 13, 14, 20, 21, 27, 28$/);
+  assert.match(february.reply, /🔴 주말·공휴일 · 6, 7, 8, 13, 14, 20, 21, 27, 28$/);
   assert.equal(press(button(calendar, "7"), january.menu), null);
   const december = press(button(january, "‹ 이전 달"), january.menu);
   const added = press(button(december, "7"), december.menu);
@@ -114,10 +115,10 @@ test("registered members can open the new calendar and still use an earlier cale
   assert.equal(press(button(another, "완료"), another.menu).menu, null);
   assert.match(click("내 감시 날짜").reply, /2026-12-07/);
   assert.deepEqual(settings.dates, ["2026-12-09"]);
-  click("/add 2027-02-02 2026-12-08");
-  const monitored = { pendingDates: ["2026-12-08", "2026-12-09"] };
+  click("/add 2027-02-04 2026-12-10");
+  const monitored = { pendingDates: ["2026-12-10", "2026-12-09"] };
   const status = communityCommand(settings, community, { ...first, text: "내 감시 날짜" }, now, monitored);
-  assert.match(status.reply, /조회 대기 · 2026-12-08, 2027-02-02/);
+  assert.match(status.reply, /조회 대기 · 2026-12-10, 2027-02-04/);
   assert.doesNotMatch(status.reply, /2026-12-09/);
   const remove = click("날짜 삭제");
   assert.ok(remove.keyboard.flat().includes("2026-12-07(월)"));

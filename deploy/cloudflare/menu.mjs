@@ -1,5 +1,5 @@
 import { koreanPublicHolidays } from "./korean-holidays.mjs";
-import { dateWithWeekday, isoDay, weekdays } from "./settings.mjs";
+import { closureWeekday, dateWithWeekday, isoDay, weekdays } from "./settings.mjs";
 
 export function mainKeyboard(isOwner) {
   const rows = [["내 감시 날짜", "사용법"], ["날짜 추가", "날짜 삭제"]];
@@ -44,6 +44,7 @@ export function calendarView(menu, today, dates, notice) {
     const date = dateInMonth(menu.month, day);
     if (date < today) return button("·");
     const weekday = index % 7;
+    if (weekday === closureWeekday) return button("·");
     const holiday = weekday === 0 || weekday === 6 || koreanPublicHolidays.has(date);
     if (holiday) holidayDays.push(day);
     if (registered.has(date)) watchedDays.push(holiday ? `🔴${day}` : String(day));

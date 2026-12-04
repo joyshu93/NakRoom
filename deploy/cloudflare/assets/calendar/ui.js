@@ -1,4 +1,4 @@
-export async function startCalendar(holidays, weekdays) {
+export async function startCalendar(holidays, weekdays, closureWeekday) {
   const app = window.Telegram?.WebApp;
   const title = document.getElementById("month");
   const days = document.getElementById("days");
@@ -55,8 +55,9 @@ export async function startCalendar(holidays, weekdays) {
       cell.className = "day";
       cell.classList.toggle("holiday", holiday || weekday === 0 || weekday === 6);
       cell.classList.toggle("saved", saved);
-      cell.disabled = date < today || pending.has(date);
-      cell.setAttribute("aria-label", `${number}월 ${day}일 ${weekdays[weekday]}요일${holiday ? ", 공휴일" : ""}${saved ? ", 감시 날짜에 추가됨" : ""}`);
+      const closed = weekday === closureWeekday;
+      cell.disabled = date < today || closed || pending.has(date);
+      cell.setAttribute("aria-label", `${number}월 ${day}일 ${weekdays[weekday]}요일${holiday ? ", 공휴일" : ""}${closed ? ", 휴관일" : ""}${saved ? ", 감시 날짜에 추가됨" : ""}`);
       const numberLabel = document.createElement("span");
       numberLabel.className = "day-number";
       numberLabel.textContent = String(day);
