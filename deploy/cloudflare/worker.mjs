@@ -222,7 +222,7 @@ export class NakRoomMonitor extends DurableObject {
       state.availableEntries = result.scan.rooms.filter(room => room.count > 0).length;
       state.pendingDates = result.scan.pendingDates ?? [];
       state.pendingDateCount = state.pendingDates.length;
-      queueReports(state, result.scan, recipients(current.settings, current.community, state.defaultDates), watchDates);
+      queueReports(state, result.scan, recipients(current.settings, current.community, state.defaultDates));
     } else if (result.status === "calendar_read") {
       state.status = "calendar_incomplete";
     } else {

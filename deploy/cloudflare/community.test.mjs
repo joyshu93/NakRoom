@@ -67,7 +67,7 @@ test("a shared scan reports Friday and Saturday to everyone and keeps extra date
     existing, { date: "2026-12-07", room: "특실", count: 1 },
   ] };
   for (const _ of [1, 2]) {
-    queueReports(state, scan, watchers, ["2026-12-07", ...settings.dates]);
+    queueReports(state, scan, watchers);
     assert.deepEqual(state.outbox.map((r, index) => [r.recipient, formatReport(r, watchers[index].dates)[0]]), [
       ["owner", "12/04(금)\n일반실 2개"], ["member-1", "12/04(금)\n일반실 2개"],
       ["member-2", "12/04(금)\n일반실 2개\n\n12/07(월)\n특실 1개"],

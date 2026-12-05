@@ -77,6 +77,13 @@ test("one Worker scan routes alerts directly, retries failed sends and warns onl
   assert.match((await command("100", true, "/status")).reply, /최근 정상 조회.*\n내 최근 알림/);
   assert.equal((await storage.get("monitor")).scanCpuHistory[0].count, 2);
 
+  t.mock.timers.tick(15 * 60 * 1000);
+  room.count = 0;
+  assert.deepEqual(await run(), { status: "calendar_read", availableEntries: 0, pendingMessages: 0 });
+  assert.equal(scanCount, 3);
+  assert.equal(delivered.length, 4);
+  assert.equal((await storage.get("monitor")).lastSuccessfulCheck, new Date().toISOString());
+
   monitor.vercel = async () => ({ status: "vercel_limited", loginAttempted: false });
   assert.equal((await run()).status, "vercel_limited");
   await run();

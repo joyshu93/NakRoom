@@ -46,7 +46,7 @@ python3 -m venv .venv
 
 ## PC를 끄고 클라우드에서 감시
 
-Cloudflare Workers는 기본 15분 간격으로 매시 00·15·30·45분에 서울 Vercel 함수에 조회를 요청합니다. 한국 시간 06:00부터 다음 날 02:00 직전까지 조회합니다. Vercel의 브라우저가 이지웰 예약 달력을 읽고, Cloudflare가 텔레그램 메뉴와 알림을 처리합니다. 정상 조회마다 날짜별 객실과 잔여 수량을 보내며, 빈방이 없으면 한 줄로 알립니다. 전송 실패 시 다음 정상 조회의 잔여 수량을 보냅니다.
+Cloudflare Workers는 기본 15분 간격으로 매시 00·15·30·45분에 서울 Vercel 함수에 조회를 요청합니다. 한국 시간 06:00부터 다음 날 02:00 직전까지 조회합니다. Vercel의 브라우저가 이지웰 예약 달력을 읽고, Cloudflare가 텔레그램 메뉴와 알림을 처리합니다. 감시 날짜에 빈방이 있는 경우에만 날짜별 객실과 잔여 수량을 보냅니다. 전송 실패 시 다음 정상 조회 결과에 빈방이 있으면 다시 알립니다.
 
 운영에 필요한 Vercel 프로젝트는 `deploy/vercel`, Worker는 `deploy/cloudflare`에 있습니다. Vercel Production에 `EZWEL_LOGIN_ID`, `EZWEL_PASSWORD`, `NAKROOM_SESSION_KEY`(32바이트 키의 16진수 값), `NAKROOM_CHECK_KEY`를 Secret으로 저장한 뒤 배포합니다. Worker에는 같은 `NAKROOM_CHECK_KEY`와 `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`를 Secret으로 저장합니다. `TELEGRAM_CHAT_ID`의 개인 채팅이 관리자입니다. Worker의 `NAKROOM_VERCEL_ENDPOINT`에 서울 조회 함수 주소를, `NAKROOM_TELEGRAM_WEBHOOK`에 Worker의 `/telegram` 주소를 설정합니다.
 
